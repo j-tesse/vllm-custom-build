@@ -1,0 +1,462 @@
+diff --git a/src/compact.c b/src/compact.c
+new file mode 100644
+index 0000000..4aab958
+--- /dev/null
++++ b/src/compact.c
+@@ -0,0 +1,101 @@
++/* compact.c - merge sealed segments, dropping tombstones. */
++#include <errno.h>
++#include <stdlib.h>
++#include <unistd.h>
++
++#include "crc32.h"
++#include "segstore_int.h"
++
++/*
++ * Reads one record into *buf (grown as needed; capacity in *cap).
++ * Returns 1 on a record, 0 on clean EOF, -1 on a torn or corrupt record.
++ */
++static int read_record(FILE *in, struct record_hdr *h, char **buf, size_t *cap)
++{
++    if (fread(h, sizeof *h, 1, in) != 1)
++        return ferror(in) ? -1 : 0;
++    if (h->len > *cap) {
++        char *nb = realloc(*buf, h->len);
++
++        if (!nb)
++            return -1;
++        *buf = nb;
++        *cap = h->len;
++    }
++    if (h->len && fread(*buf, h->len, 1, in) != 1)
++        return -1;
++    if (h->len && crc32(*buf, h->len) != h->crc) {
++        errno = EILSEQ;
++        return -1;
++    }
++    return 1;
++}
++
++static int copy_live_records(const char *path, FILE *out)
++{
++    struct record_hdr h;
++    char *buf = NULL;
++    size_t cap = 0;
++    int r;
++    FILE *in = fopen(path, "rb");
++
++    if (!in)
++        return -1;
++    while ((r = read_record(in, &h, &buf, &cap)) > 0) {
++        if (h.len == 0)
++            continue;
++        if (fwrite(&h, sizeof h, 1, out) != 1 || fwrite(buf, h.len, 1, out) != 1) {
++            free(buf);
++            return -1;
++        }
++    }
++    free(buf);
++    (void)fclose(in);   /* read-only: nothing to lose on close */
++    return r;           /* 0 at clean EOF, -1 on a torn or corrupt record */
++}
++
++/*
++ * Merges all sealed segments into one, dropping tombstones. The result
++ * takes the oldest sealed segment's id, so ordering is preserved.
++ */
++int ss_compact(struct segstore *s)
++{
++    char tmp[PATH_MAX], path[PATH_MAX];
++    size_t i;
++    FILE *out;
++
++    if (s->nsegs < 3)       /* fewer than two sealed segments: nothing to merge */
++        return 0;
++    snprintf(tmp, sizeof tmp, "%s/compact.tmp", s->dir);
++    out = fopen(tmp, "wb");
++    if (!out)
++        return -1;
++    for (i = 1; i < s->nsegs; i++) {
++        segment_path(s, s->ids[i], path, sizeof path);
++        if (copy_live_records(path, out) < 0)
++            goto fail;
++    }
++    if (fflush(out) != 0 || fsync(fileno(out)) != 0)
++        goto fail;
++    if (fclose(out) != 0) {
++        out = NULL;
++        goto fail;
++    }
++    out = NULL;
++    segment_path(s, s->ids[0], path, sizeof path);
++    if (rename(tmp, path) < 0)
++        goto fail;
++    for (i = 1; i < s->nsegs - 1; i++) {
++        segment_path(s, s->ids[i], path, sizeof path);
++        unlink(path);
++    }
++    fsync_dir(s->dir);
++    s->ids[1] = s->ids[s->nsegs - 1];
++    s->nsegs = 2;
++    return 0;
++fail:
++    if (out)
++        fclose(out);
++    unlink(tmp);
++    return -1;
++}
+diff --git a/src/config.c b/src/config.c
+new file mode 100644
+index 0000000..9d7468b
+--- /dev/null
++++ b/src/config.c
+@@ -0,0 +1,64 @@
++/* config.c - key=value config file for segstore. */
++#include <errno.h>
++#include <stddef.h>
++#include <stdio.h>
++#include <string.h>
++
++#include "segstore_int.h"
++
++#define DEFAULT_MAX_SEGMENT_BYTES (64ul << 20)
++#define DEFAULT_RETAIN_SEGMENTS 4
++#define DEFAULT_SYNC_EVERY 1
++
++struct config_key {
++    const char *name;
++    size_t offset;          /* of an unsigned long in struct ss_config */
++    unsigned long dflt;
++};
++
++static const struct config_key config_keys[] = {
++    { .name = "max_segment_bytes", .offset = offsetof(struct ss_config, max_segment_bytes),
++      .dflt = DEFAULT_MAX_SEGMENT_BYTES },
++    { .name = "retain_segments", .offset = offsetof(struct ss_config, retain_segments) },
++    { .name = "sync_every", .offset = offsetof(struct ss_config, sync_every),
++      .dflt = DEFAULT_SYNC_EVERY },
++};
++
++#define NKEYS (sizeof config_keys / sizeof config_keys[0])
++
++static unsigned long *field(struct ss_config *c, const struct config_key *k)
++{
++    return (unsigned long *)((char *)c + k->offset);
++}
++
++int config_load(struct ss_config *c, const char *path)
++{
++    char line[256];
++    FILE *f;
++    size_t i;
++
++    for (i = 0; i < NKEYS; i++)
++        *field(c, &config_keys[i]) = config_keys[i].dflt;
++    if (!path)
++        return 0;
++    f = fopen(path, "r");
++    if (!f)
++        return errno == ENOENT ? 0 : -1;
++    while (fgets(line, sizeof line, f)) {
++        char key[64];
++        unsigned long val;
++
++        if (line[0] == '#' || sscanf(line, " %63[^= ] = %lu", key, &val) != 2)
++            continue;
++        for (i = 0; i < NKEYS; i++) {
++            if (strcmp(key, config_keys[i].name) == 0) {
++                *field(c, &config_keys[i]) = val;
++                break;
++            }
++        }
++        if (i == NKEYS)
++            fprintf(stderr, "segstore: %s: unknown key '%s' ignored\n", path, key);
++    }
++    (void)fclose(f);
++    return 0;
++}
+diff --git a/src/segstore.c b/src/segstore.c
+index 326f540..c8a1469 100644
+--- a/src/segstore.c
++++ b/src/segstore.c
+@@ -11,60 +11,18 @@
+ #include <unistd.h>
+ 
+ #include "crc32.h"
++#include "segstore_int.h"
+ 
+-#define SEG_EXT ".seg"
+-#define DEFAULT_MAX_SEGMENT_BYTES (64ul << 20)
+-#define DEFAULT_RETAIN_SEGMENTS 4
+-#define DEFAULT_SYNC_EVERY 1
+-
+-struct record_hdr {
+-    uint32_t len;   /* 0 = tombstone */
+-    uint32_t crc;
+-};
+-
+-static void config_defaults(struct ss_config *c)
+-{
+-    c->max_segment_bytes = DEFAULT_MAX_SEGMENT_BYTES;
+-    c->retain_segments = DEFAULT_RETAIN_SEGMENTS;
+-    c->sync_every = DEFAULT_SYNC_EVERY;
+-}
+-
+-static int config_load(struct ss_config *c, const char *path)
+-{
+-    char line[256];
+-    FILE *f;
+-
+-    config_defaults(c);
+-    if (!path)
+-        return 0;
+-    f = fopen(path, "r");
+-    if (!f)
+-        return errno == ENOENT ? 0 : -1;
+-    while (fgets(line, sizeof line, f)) {
+-        char key[64];
+-        unsigned long val;
+-
+-        if (line[0] == '#' || sscanf(line, " %63[^= ] = %lu", key, &val) != 2)
+-            continue;
+-        if (strcmp(key, "max_segment_bytes") == 0)
+-            c->max_segment_bytes = val;
+-        else if (strcmp(key, "retain_segments") == 0)
+-            c->retain_segments = val;
+-        else if (strcmp(key, "sync_every") == 0)
+-            c->sync_every = val;
+-    }
+-    fclose(f);
+-    return 0;
+-}
+-
+-static void segment_path(const struct segstore *s, uint64_t id, char *out, size_t n)
++void segment_path(const struct segstore *s, uint64_t id, char *out, size_t n)
+ {
+     snprintf(out, n, "%s/%020llu" SEG_EXT, s->dir, (unsigned long long)id);
+ }
+ 
+-static int cmp_id_desc(const void *a, const void *b)
++static int cmp_id_asc(const void *a, const void *b)
+ {
+-    return (int)(*(const uint64_t *)b - *(const uint64_t *)a);
++    uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
++
++    return (x > y) - (x < y);
+ }
+ 
+ static int list_segments(struct segstore *s)
+@@ -96,11 +54,11 @@ static int list_segments(struct segstore *s)
+         s->ids[s->nsegs++] = id;
+     }
+     closedir(d);
+-    qsort(s->ids, s->nsegs, sizeof *s->ids, cmp_id_desc);
++    qsort(s->ids, s->nsegs, sizeof *s->ids, cmp_id_asc);
+     return 0;
+ }
+ 
+-static void fsync_dir(const char *dir)
++void fsync_dir(const char *dir)
+ {
+     int fd = open(dir, O_RDONLY | O_DIRECTORY);
+ 
+@@ -110,12 +68,17 @@ static void fsync_dir(const char *dir)
+     }
+ }
+ 
++static uint64_t active_id(const struct segstore *s)
++{
++    return s->ids[s->nsegs - 1];
++}
++
+ static int open_active(struct segstore *s)
+ {
+     char path[PATH_MAX];
+     struct stat st;
+ 
+-    segment_path(s, s->ids[0], path, sizeof path);
++    segment_path(s, active_id(s), path, sizeof path);
+     s->active_fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+     if (s->active_fd < 0)
+         return -1;
+@@ -135,8 +98,7 @@ static int rotate(struct segstore *s)
+     if (!n)
+         return -1;
+     s->ids = n;
+-    memmove(s->ids + 1, s->ids, s->nsegs * sizeof *s->ids);
+-    s->ids[0] = s->ids[1] + 1;
++    s->ids[s->nsegs] = active_id(s) + 1;
+     s->nsegs++;
+     fsync(s->active_fd);
+     close(s->active_fd);
+@@ -168,7 +130,8 @@ int ss_append(struct segstore *s, const void *buf, uint32_t len)
+     struct record_hdr h = { .len = len, .crc = crc32(buf, len) };
+     unsigned long need = sizeof h + len;
+ 
+-    if (s->active_size > 0 && s->active_size + need >= s->cfg.max_segment_bytes && rotate(s) < 0)
++    /* A record that exactly fills the segment still fits. */
++    if (s->active_size > 0 && s->active_size + need > s->cfg.max_segment_bytes && rotate(s) < 0)
+         return -1;
+     if (write(s->active_fd, &h, sizeof h) != sizeof h || write(s->active_fd, buf, len) != (ssize_t)len)
+         return -1;
+@@ -184,96 +147,28 @@ int ss_append(struct segstore *s, const void *buf, uint32_t len)
+ int ss_trim(struct segstore *s)
+ {
+     char path[PATH_MAX];
+-    size_t keep = 1 + s->cfg.retain_segments;   /* active + retained */
++    size_t nsealed = s->nsegs - 1, ndel, i;
++    int err = 0;
+ 
+-    while (s->nsegs > keep) {
+-        segment_path(s, s->ids[s->nsegs - 1], path, sizeof path);
+-        if (unlink(path) < 0 && errno != ENOENT)
+-            return -1;
+-        s->nsegs--;
+-    }
+-    fsync_dir(s->dir);
+-    return 0;
+-}
+-
+-static int copy_live_records(const char *path, FILE *out)
+-{
+-    struct record_hdr h;
+-    char *buf = NULL;
+-    int ret = -1;
+-    FILE *in = fopen(path, "rb");
+-
+-    if (!in)
+-        return -1;
+-    while (fread(&h, sizeof h, 1, in) == 1) {
+-        char *nb;
+-
+-        if (h.len == 0)
+-            continue;
+-        nb = realloc(buf, h.len);
+-        if (!nb)
+-            goto out;
+-        buf = nb;
+-        if (fread(buf, h.len, 1, in) != 1)
+-            goto out;
+-        if (crc32(buf, h.len) != h.crc) {
+-            errno = EILSEQ;
+-            goto out;
+-        }
+-        if (fwrite(&h, sizeof h, 1, out) != 1 || fwrite(buf, h.len, 1, out) != 1)
+-            goto out;
+-    }
+-    ret = ferror(in) ? -1 : 0;
+-out:
+-    free(buf);
+-    fclose(in);
+-    return ret;
+-}
+-
+-/*
+- * Merges all sealed segments into one, dropping tombstones. The result
+- * takes the oldest sealed segment's id so ordering is preserved.
+- */
+-int ss_compact(struct segstore *s)
+-{
+-    char tmp[PATH_MAX], path[PATH_MAX];
+-    size_t i;
+-    FILE *out;
+-
+-    if (s->nsegs < 3)
++    if (nsealed <= s->cfg.retain_segments)
+         return 0;
+-    snprintf(tmp, sizeof tmp, "%s/compact.tmp", s->dir);
+-    out = fopen(tmp, "wb");
+-    if (!out)
+-        return -1;
+-    for (i = 1; i < s->nsegs; i++) {
++    ndel = nsealed - s->cfg.retain_segments;
++    for (i = 0; i < ndel; i++) {
+         segment_path(s, s->ids[i], path, sizeof path);
+-        if (copy_live_records(path, out) < 0)
+-            goto fail;
+-    }
+-    if (fflush(out) != 0 || fsync(fileno(out)) != 0)
+-        goto fail;
+-    if (fclose(out) != 0) {
+-        out = NULL;
+-        goto fail;
+-    }
+-    out = NULL;
+-    segment_path(s, s->ids[s->nsegs - 1], path, sizeof path);
+-    if (rename(tmp, path) < 0)
+-        goto fail;
+-    for (i = 1; i < s->nsegs - 1; i++) {
+-        segment_path(s, s->ids[i], path, sizeof path);
+-        unlink(path);
++        if (unlink(path) < 0 && errno != ENOENT) {
++            err = errno;
++            break;
++        }
+     }
++    /* Forget the ids that are gone, even if a later unlink failed. */
++    memmove(s->ids, s->ids + i, (s->nsegs - i) * sizeof *s->ids);
++    s->nsegs -= i;
+     fsync_dir(s->dir);
+-    s->ids[1] = s->ids[s->nsegs - 1];
+-    s->nsegs = 2;
++    if (err) {
++        errno = err;
++        return -1;
++    }
+     return 0;
+-fail:
+-    if (out)
+-        fclose(out);
+-    unlink(tmp);
+-    return -1;
+ }
+ 
+ void ss_close(struct segstore *s)
+diff --git a/src/segstore.h b/src/segstore.h
+index 775791a..0a4123f 100644
+--- a/src/segstore.h
++++ b/src/segstore.h
+@@ -5,6 +5,9 @@
+  * Records are appended to the active segment; when it would exceed
+  * max_segment_bytes a new segment is started. Old sealed segments are
+  * dropped by ss_trim() and merged by ss_compact().
++ *
++ * Segment ids are kept oldest first so that replay can stream segments in
++ * write order without re-sorting.
+  */
+ #include <limits.h>
+ #include <stddef.h>
+@@ -19,7 +22,7 @@ struct ss_config {
+ struct segstore {
+     char dir[PATH_MAX];
+     struct ss_config cfg;
+-    uint64_t *ids;      /* segment ids, newest first; ids[0] is active */
++    uint64_t *ids;      /* segment ids, oldest first; ids[nsegs - 1] is active */
+     size_t nsegs;
+     int active_fd;
+     unsigned long active_size;
+diff --git a/src/segstore_int.h b/src/segstore_int.h
+new file mode 100644
+index 0000000..037940b
+--- /dev/null
++++ b/src/segstore_int.h
+@@ -0,0 +1,19 @@
++#pragma once
++/* Internal helpers shared by the segstore translation units. */
++#include <stdio.h>
++
++#include "segstore.h"
++
++#define SEG_EXT ".seg"
++
++struct record_hdr {
++    uint32_t len;   /* 0 = tombstone */
++    uint32_t crc;
++};
++
++/* config.c */
++int config_load(struct ss_config *c, const char *path);
++
++/* segstore.c */
++void segment_path(const struct segstore *s, uint64_t id, char *out, size_t n);
++void fsync_dir(const char *dir);

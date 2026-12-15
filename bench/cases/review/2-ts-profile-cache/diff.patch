@@ -1,0 +1,147 @@
+diff --git a/src/profiles/routes.ts b/src/profiles/routes.ts
+index 53aa833..acc51c3 100644
+--- a/src/profiles/routes.ts
++++ b/src/profiles/routes.ts
+@@ -1,6 +1,10 @@
+ import type { Req, Res } from "../http";
++import { paginate, parseLimit } from "../util/paging";
+ import type { ProfileService } from "./service";
+ 
++const DEFAULT_PAGE_SIZE = 20;
++const MAX_PAGE_SIZE = 100;
++
+ export function profileHandler(service: ProfileService) {
+   return async (req: Req, res: Res) => {
+     res.json(await service.getProfile(req.params.id));
+@@ -9,7 +13,10 @@ export function profileHandler(service: ProfileService) {
+ 
+ export function followersHandler(service: ProfileService) {
+   return async (req: Req, res: Res) => {
++    const limit = parseLimit(req.query.limit, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE);
++    const offset = Math.max(0, Number.parseInt(req.query.offset ?? "0", 10) || 0);
+     const followers = await service.getFollowers(req.params.id);
+-    res.json({ items: followers, total: followers.length });
++    const page = paginate(followers, limit, offset);
++    res.json({ items: page.items, total: page.total, nextOffset: page.nextOffset });
+   };
+ }
+diff --git a/src/profiles/service.ts b/src/profiles/service.ts
+index 2ed21c1..1cf27ca 100644
+--- a/src/profiles/service.ts
++++ b/src/profiles/service.ts
+@@ -1,16 +1,41 @@
+ import type { ProfileClient } from "../clients/profileClient";
+ import { isNotFound } from "../clients/errors";
++import { mapWithConcurrency } from "../util/paging";
+ import type { Profile } from "./types";
+ 
+ export const GUEST_PROFILE: Profile = { id: "guest", displayName: "Guest", followers: [] };
+ 
++/** Upstream rate-limits us at ~10 concurrent requests per client. */
++const FOLLOWER_FETCH_CONCURRENCY = 8;
++
++interface CacheEntry {
++  profile: Profile;
++  expiresAt: number;
++}
++
++export interface ProfileServiceOptions {
++  ttlMs?: number;
++  now?: () => number;
++}
++
+ export class ProfileService {
+-  constructor(private readonly client: ProfileClient) {}
++  private readonly cache = new Map<string, CacheEntry>();
++  private readonly ttlMs: number;
++  private readonly now: () => number;
++
++  constructor(
++    private readonly client: ProfileClient,
++    { ttlMs = 60_000, now = Date.now }: ProfileServiceOptions = {},
++  ) {
++    this.ttlMs = ttlMs;
++    this.now = now;
++  }
+ 
+   async getProfile(id: string): Promise<Profile> {
++    const hit = this.cache.get(id);
++    if (hit && hit.expiresAt > this.now()) return hit.profile;
+     try {
+-      const profile = await this.client.fetchProfile(id);
+-      return profile;
++      return this.load(id);
+     } catch (err) {
+       if (isNotFound(err)) return GUEST_PROFILE;
+       throw err;
+@@ -19,10 +44,17 @@ export class ProfileService {
+ 
+   async getFollowers(id: string): Promise<Profile[]> {
+     const profile = await this.getProfile(id);
+-    const followers: Profile[] = [];
+-    for (const fid of profile.followers) {
+-      followers.push(await this.getProfile(fid));
+-    }
+-    return followers;
++    return mapWithConcurrency(profile.followers, FOLLOWER_FETCH_CONCURRENCY, (fid) => this.getProfile(fid));
++  }
++
++  /** Drops a cached profile, e.g. after the user edits it. */
++  invalidate(id: string): void {
++    this.cache.delete(id);
++  }
++
++  private async load(id: string): Promise<Profile> {
++    const profile = await this.client.fetchProfile(id);
++    this.cache.set(id, { profile, expiresAt: this.now() + this.ttlMs });
++    return profile;
+   }
+ }
+diff --git a/src/util/paging.ts b/src/util/paging.ts
+new file mode 100644
+index 0000000..95aa21d
+--- /dev/null
++++ b/src/util/paging.ts
+@@ -0,0 +1,42 @@
++export interface Page<T> {
++  items: T[];
++  total: number;
++  /** Offset of the next page, or null when this page reaches the end. */
++  nextOffset: number | null;
++}
++
++/** Returns items[offset, offset + limit) and where the next page starts. */
++export function paginate<T>(items: readonly T[], offset: number, limit: number): Page<T> {
++  const start = Math.max(0, offset);
++  const end = Math.min(items.length, start + limit);
++  return {
++    items: items.slice(start, end),
++    total: items.length,
++    nextOffset: end < items.length ? end : null,
++  };
++}
++
++/** Parses a ?limit= query value; falls back on junk and clamps to `max`. */
++export function parseLimit(raw: string | undefined, fallback: number, max: number): number {
++  const n = Number.parseInt(raw ?? "", 10);
++  if (!Number.isFinite(n) || n <= 0) return fallback;
++  return Math.min(n, max);
++}
++
++/** Runs `fn` over `items` with at most `limit` calls in flight; keeps input order. */
++export async function mapWithConcurrency<T, R>(
++  items: readonly T[],
++  limit: number,
++  fn: (item: T) => Promise<R>,
++): Promise<R[]> {
++  const out = new Array<R>(items.length);
++  let next = 0;
++  const worker = async () => {
++    while (next < items.length) {
++      const i = next++;
++      out[i] = await fn(items[i]);
++    }
++  };
++  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
++  return out;
++}

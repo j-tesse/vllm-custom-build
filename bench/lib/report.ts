@@ -66,21 +66,47 @@ function smartnessReport(runs: RunRecord[]): void {
   );
 }
 
+function reviewReport(runs: RunRecord[]): void {
+  const cases = [...new Set(runs.flatMap((r) => of(r, "review").map((x) => x.scenario)))].sort();
+  console.log("per case: mean F1 (bugs found/planted, false positives); no answer = unparseable or truncated, scores 0\n");
+  table(
+    ["when (local)", "tag", "model", ...cases, "recall", "prec", "reason tok", "wall s"],
+    runs.map((r) => {
+      const res = of(r, "review");
+      const cell = (c: string) => {
+        const rs = res.filter((x) => x.scenario === c);
+        if (!rs.length) return "-";
+        if (rs.every((x) => x.metrics.findings == null)) return "0.00 (no answer)";
+        const found = mean(rs.map((x) => (x.metrics.recall as number) * (x.metrics.bugs as number)));
+        return `${f(mean(rs.map((x) => x.metrics.score as number)), 2)} (${f(found, 0)}/${rs[0].metrics.bugs}, ` +
+          `${f(mean(rs.map((x) => x.metrics.falsePositives).filter((x): x is number => x != null)), 0)}fp)`;
+      };
+      return [...runCols(r), ...cases.map(cell), f(mean(res.map((x) => x.metrics.recall as number)), 2),
+        f(mean(res.map((x) => x.metrics.precision).filter((x): x is number => x != null)), 2),
+        f(medianOf(res, (x) => x.metrics.reasoningTokens), 0), f(medianOf(res, (x) => x.metrics.wallSec))];
+    }),
+  );
+}
+
 function agentReport(runs: RunRecord[]): void {
   const tasks = [...new Set(runs.flatMap((r) => r.results.filter((x) => x.suite === "agent").map((x) => x.scenario)))].sort();
-  console.log("per task: ✓ pass / ✗ fail / ~ passed outcome but not process checks; time = median wall s of passing tasks\n");
+  console.log("per task: ✓ pass / ✗ fail / ~ passed outcome but not process checks; time = median wall s of passing tasks;\n" +
+    "hidden = hidden tests passed/total, pooled over hidden-test tasks\n");
   console.log(`tasks: ${tasks.map((t, i) => `${i + 1}=${t}`).join("  ")}\n`);
   const mark = (rs: ScenarioResult[]) =>
     !rs.length ? "·" : rs.every((x) => x.ok) ? (rs.every((x) => x.metrics.processOk === 1) ? "✓" : "~") : "✗";
   table(
-    ["when (local)", "tag", "model", "tasks", "pass", "s/task", "out tok", "think%"],
+    ["when (local)", "tag", "model", "tasks", "pass", "hidden", "s/task", "out tok", "think%"],
     runs.map((r) => {
       const res = r.results.filter((x) => x.suite === "agent");
       const pass = res.filter((x) => x.ok);
+      const hid = res.filter((x) => x.metrics.hiddenTotal != null);
+      const hsum = (key: string) => hid.reduce((a, x) => a + (x.metrics[key] as number), 0);
       return [
         ...runCols(r),
         tasks.map((t) => mark(res.filter((x) => x.scenario === t))).join(""),
         `${pass.length}/${res.length}`,
+        hid.length ? `${hsum("hiddenPassed")}/${hsum("hiddenTotal")}` : "-",
         f(medianOf(pass, (x) => x.metrics.wallSec)),
         f(medianOf(pass, (x) => x.metrics.outputTokens), 0),
         f((medianOf(res, (x) => x.metrics.thinkingShare) ?? NaN) * 100, 0),
@@ -93,6 +119,7 @@ function agentReport(runs: RunRecord[]): void {
 const REPORTS: Record<string, (runs: RunRecord[]) => void> = {
   throughput: throughputReport,
   smartness: smartnessReport,
+  review: reviewReport,
   agent: agentReport,
 };
 

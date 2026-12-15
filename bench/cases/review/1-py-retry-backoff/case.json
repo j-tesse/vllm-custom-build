@@ -1,0 +1,14 @@
+{
+  "description": "Easy. Retry helper gains jittered exponential backoff and retry_on; the loop now starts at 1 for nicer log numbering and makes one call fewer than max_attempts.",
+  "bugs": [
+    {
+      "id": "range-off-by-one",
+      "file": "jobs/retry.py",
+      "line": 28,
+      "match": "for attempt in range(1, max_attempts):",
+      "issue": "off.by.one|one (fewer|less)|fewer|max_attempts ?- ?1|n ?- ?1|never (call|run|invok|tri)|range\\(1, ?max_attempts ?\\+ ?1\\)|(only|just) [^.]{0,40}(attempt|call|tr(y|ies))|attempts?[^.]{0,40}(short|miss|skip)|not (call|invok)",
+      "explanation": "range(1, max_attempts) runs max_attempts-1 times: one attempt fewer than configured, and with max_attempts=1 fn is never called and RetryError(1, None) is raised. Should be range(1, max_attempts + 1)."
+    }
+  ],
+  "decoys": []
+}

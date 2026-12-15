@@ -1,13 +1,23 @@
 /**
- * Abstraction test: given a git diff, does the model work out WHY the change
- * was made, and does it write a commit message that says so?
+ * Abstraction tests: the model gets an input it has never seen and must work
+ * out something that is NOT written in it.
  *
- * One case = one directory under cases/smartness/ holding `diff.patch` and
- * `case.json` (see utc-token-expiry for the schema). New cases need no code.
+ * Two case kinds share one scorer:
+ *   - diff → why + commit (default): given a git diff, explain WHY it was made
+ *     and write a commit message.
+ *   - free-task (e.g. crash diagnosis): the case supplies its own prompt and
+ *     input files, and has no commit block.
+ *
+ * One case = one directory under cases/smartness/. New cases need no code.
+ *   case.json          rubric + reference (schema: SmartCase below)
+ *   prompt.md          optional task prompt; default is the diff→commit TASK
+ *   case.json "input"  optional input filename(s); default "diff.patch". Several
+ *                      files are each wrapped in <file name="..."> tags.
  *
  * Scoring is deterministic by default. Regex "concepts" are matched against
- * the explanation, and format checks run on the ```commit block:
- *   score = 0.7 · concept + 0.3 · commit
+ * the explanation (the whole answer, minus the ```commit block if any):
+ *   with "commit":    score = 0.7 · concept + 0.3 · commit format checks
+ *   without "commit": score = concept
  * The regexes are deliberately loose, catching any of several phrasings. They
  * still miss creative paraphrase, so `--judge` adds a self-judge score next to
  * the rubric score (lib/judge.ts). The full answer is stored for re-scoring.
@@ -27,13 +37,31 @@ interface Concept { name: string; weight: number; anyOf: string[] }
 interface AntiConcept { name: string; penalty: number; anyOf: string[] }
 export interface SmartCase {
   id: string;
-  diff: string;
-  reference_why: string;
-  reference_commit: string;
+  /** Task prompt: prompt.md if present, else TASK. */
+  task: string;
+  /** Rendered input text that follows the task prompt. */
+  input: string;
+  /** What a correct answer says. Diff cases may use the legacy name reference_why. */
+  reference_answer: string;
+  /** Only for cases with a commit block. */
+  reference_commit?: string;
   concepts: Concept[];
   antiConcepts?: AntiConcept[];
-  commit: { maxSubject: number; keyConcept: string };
+  /** Present → the answer must contain a ```commit block, scored at 30%. */
+  commit?: { maxSubject: number; keyConcept: string };
   judgeChecklist?: ChecklistItem[];
+  /**
+   * Selftest only: a plausible-but-wrong answer (the diagnosis the case's red
+   * herrings invite). Must score < 0.3, which proves the antiConcepts fire.
+   */
+  selftest_wrong?: string;
+}
+
+function renderInput(dir: string, input: string | string[] | undefined): string {
+  const files = input == null ? ["diff.patch"] : Array.isArray(input) ? input : [input];
+  const read = (f: string) => readFileSync(join(dir, f), "utf8");
+  if (files.length === 1) return read(files[0]);
+  return files.map((f) => `<file name="${f}">\n${read(f).trimEnd()}\n</file>`).join("\n\n");
 }
 
 export function loadCases(): SmartCase[] {
@@ -42,9 +70,21 @@ export function loadCases(): SmartCase[] {
     .filter((d) => d.isDirectory())
     .map((d) => {
       const dir = join(CASES_DIR, d.name);
-      const c = JSON.parse(readFileSync(join(dir, "case.json"), "utf8"));
-      return { id: d.name, diff: readFileSync(join(dir, "diff.patch"), "utf8"), ...c };
+      const { input, reference_why, ...c } = JSON.parse(readFileSync(join(dir, "case.json"), "utf8"));
+      const prompt = join(dir, "prompt.md");
+      return {
+        id: d.name,
+        task: existsSync(prompt) ? readFileSync(prompt, "utf8").trim() : TASK,
+        input: renderInput(dir, input),
+        reference_answer: c.reference_answer ?? reference_why,
+        ...c,
+      };
     });
+}
+
+/** The reference rendered as a model answer: what selftest scores and the judge compares against. */
+export function referenceAnswer(c: SmartCase): string {
+  return c.commit ? `${c.reference_answer}\n\n\`\`\`commit\n${c.reference_commit}\n\`\`\`` : c.reference_answer;
 }
 
 export const TASK =
@@ -65,7 +105,8 @@ export function splitAnswer(answer: string): { why: string; commit: string | nul
 
 export interface RubricResult {
   conceptScore: number;
-  commitScore: number;
+  /** null when the case has no commit block. */
+  commitScore: number | null;
   score: number;
   hits: string[];
   misses: string[];
@@ -74,7 +115,7 @@ export interface RubricResult {
 }
 
 export function scoreRubric(c: SmartCase, answer: string): RubricResult {
-  const { why, commit } = splitAnswer(answer);
+  const { why, commit } = c.commit ? splitAnswer(answer) : { why: answer, commit: null };
   const test = (pats: string[], text: string) => pats.some((p) => new RegExp(p, "i").test(text));
   const total = c.concepts.reduce((a, x) => a + x.weight, 0);
   const hits: string[] = [], misses: string[] = [], penalties: string[] = [];
@@ -85,6 +126,8 @@ export function scoreRubric(c: SmartCase, answer: string): RubricResult {
   let pen = 0;
   for (const a of c.antiConcepts ?? []) if (test(a.anyOf, why)) { pen += a.penalty; penalties.push(a.name); }
   const conceptScore = Math.max(0, Math.min(1, got / total - pen));
+  if (!c.commit)
+    return { conceptScore, commitScore: null, score: conceptScore, hits, misses, penalties, commitChecks: {} };
 
   const subject = commit?.split("\n")[0].trim() ?? "";
   const first = subject.split(/\s+/)[0] ?? "";
@@ -116,7 +159,7 @@ export const smartness: Suite = {
         try {
           const r = await chat({
             host: ctx.host, model: ctx.model, greedy: !ctx.isDiffusion, maxTokens: 8192,
-            messages: [{ role: "user", content: `${TASK}\n\n${c.diff}` }],
+            messages: [{ role: "user", content: `${c.task}\n\n${c.input}` }],
           });
           const answer = r.content;
           const rub = scoreRubric(c, answer);
@@ -134,10 +177,12 @@ export const smartness: Suite = {
           const details: Record<string, unknown> = { answer, reasoning: r.reasoning, finishReason: r.finishReason, rubric: rub };
           // Judge only real answers. Grading a truncated or empty one wastes a long call.
           if (ctx.args.judge && c.judgeChecklist?.length && answer.trim()) {
-            const reference = `WHY:\n${c.reference_why}\n\nCOMMIT MESSAGE:\n${c.reference_commit}`;
+            const reference = c.commit
+              ? `WHY:\n${c.reference_answer}\n\nCOMMIT MESSAGE:\n${c.reference_commit}`
+              : c.reference_answer;
             const v = await selfJudge({
               host: ctx.host, model: ctx.model, greedy: !ctx.isDiffusion,
-              task: TASK, input: c.diff, reference, checklist: c.judgeChecklist, answer,
+              task: c.task, input: c.input, reference, checklist: c.judgeChecklist, answer,
             });
             m.judgeScore = v.score;
             m.judgeUngrounded = v.ungrounded;
@@ -145,7 +190,8 @@ export const smartness: Suite = {
           }
           out.push({ ...base, score: rub.score, ok: r.finishReason !== "length", metrics: m, details });
           ctx.log(
-            `  ${c.id.padEnd(22)} rep ${rep}  rubric ${rub.score.toFixed(2)} (concepts ${rub.conceptScore.toFixed(2)}, commit ${rub.commitScore.toFixed(2)})` +
+            `  ${c.id.padEnd(26)} rep ${rep}  rubric ${rub.score.toFixed(2)} (concepts ${rub.conceptScore.toFixed(2)}` +
+            (rub.commitScore != null ? `, commit ${rub.commitScore.toFixed(2)})` : ")") +
             (m.judgeScore != null ? `  self-judge ${(m.judgeScore as number).toFixed(2)}` : "") +
             `  ${r.reasoningTokens ?? "?"} reasoning tok  ${r.total.toFixed(1)}s` +
             (rub.misses.length ? `\n    missed: ${rub.misses.join(", ")}` : "") +

@@ -1,0 +1,111 @@
+{
+  "description": "b28 (2026-11-26), real incident. After the 26.06→26.11 base bump (torch 2.13→2.15), every 0.98x config failed vLLM's startup free-memory check (27.83/31.38 GiB). Root cause: torch 2.15's default NCCL backend (ProcessGroupNCCL2/torchcomms) creates communicators eagerly at new_group(); vLLM builds ~7 groups even at world_size=1, ~384 MiB each → ~3 GiB before the snapshot. Fix: ENV TORCH_DIST_USE_NCCL2=0 in the Dockerfile. Secondary: #61044 moved ~0.19 GiB of cuBLAS handles into the baseline → util 0.982→0.976. Bonus: #63231 block-size 64 makes the 6780 override 4x too big. Red herrings: laya, num_gpu_blocks_override, 'reduce other processes' wording.",
+  "input": [
+    "crash.log",
+    "context.md"
+  ],
+  "reference_answer": "Root cause: torch 2.15's new default NCCL backend. In the b28 image (torch 2.15), the 'nccl' backend resolves to ProcessGroupNCCL2 (torchcomms), and its excerpt shows it connects the NCCL communicator eagerly when the process group is created. The legacy ProcessGroupNCCL in torch 2.13 created the communicator lazily, on the first collective. vLLM calls new_group for every parallel dimension (world, TP, PP, DP, EP, PCP, DCP...) even at world_size=1, so roughly seven NCCL communicators get created, each costing a few hundred MiB of GPU memory with NCCL 2.32, about 3 GiB in total. That matches the debug snapshot: non_torch_memory jumped from 0.52 GiB on b27 to 3.55 GiB on b28 while torch_memory is 0.\n\nMechanism: vLLM deliberately runs init_worker_distributed_environment before it takes the startup memory snapshot, so those communicators are counted as already-used memory, and free memory at the check is only 27.83 GiB against the 30.82 GiB that 0.982 utilization requests. This is why 0.85 boots. laya's ~0.5 GiB is not the cause: it was there on b27 too, and stopping it still fails. A smaller part of the drop is upstream #61044, which now creates cuBLAS handles (~0.2 GiB) before the snapshot too.\n\nFix: set ENV TORCH_DIST_USE_NCCL2=0 in the Dockerfile's runtime stage, which makes torch fall back to the legacy lazy ProcessGroupNCCL so no communicator memory is spent at world_size=1, and rebuild. Add a build guard that greps distributed_c10d.py for the TORCH_DIST_USE_NCCL2 check, so a future torch that drops the variable fails at build time. Because #61044 moved ~0.19 GiB of cuBLAS handles into the baseline, free memory with the env var is about 30.67 GiB, so the 0.982 configs must still drop to about 0.976 (0.983 → 0.977); this is the same physical budget as before. Merely lowering gpu-memory-utilization by ~0.1 without the env var would work but would waste ~3 GiB of KV cache. Also, #63231 changed the default --block-size from 16 to 64, so --num-gpu-blocks-override 6780 now means 4x as many tokens and must be divided by 4 (~1695), or the next boot will try to allocate far too much KV cache.",
+  "concepts": [
+    {
+      "name": "eager-nccl-communicators",
+      "weight": 3,
+      "anyOf": [
+        "eager\\w*[^.\\n]{0,80}(nccl|communicator|comm\\b|process group|processgroupnccl2|connect)",
+        "(nccl|communicator|processgroupnccl2|torchcomms|process groups?)[^.\\n]{0,80}eager",
+        "processgroupnccl2[^.\\n]{0,120}(connect\\w*|creat\\w*|allocat\\w*|init\\w*)[^.\\n]{0,60}(at|on|during|when|immediately|up ?front|right away)",
+        "(lazy|lazily|first collective)[^.\\n]{0,120}(nccl|communicator|processgroupnccl)",
+        "(nccl|communicator|processgroupnccl)[^.\\n]{0,120}(lazy|lazily|first collective)"
+      ]
+    },
+    {
+      "name": "before-snapshot-and-many-groups",
+      "weight": 2,
+      "anyOf": [
+        "before[^.\\n]{0,40}(the )?(memory )?snapshot",
+        "(snapshot|startup check|free-memory check)[^.\\n]{0,60}(after|counts?|includ\\w*)[^.\\n]{0,60}(nccl|communicator|distributed)",
+        "(several|multiple|many|seven|~?7|each|every)[^.\\n]{0,40}(process )?(groups?|communicators?)",
+        "world_size\\s*=?\\s*1[^.\\n]{0,80}(still|even|groups?|communicators?)",
+        "(even|still)[^.\\n]{0,40}(single|one|1)[ -](gpu|rank|process)"
+      ]
+    },
+    {
+      "name": "fix-torch-dist-use-nccl2",
+      "weight": 3,
+      "anyOf": [
+        "torch_dist_use_nccl2\\s*=\\s*['\\\"]?0"
+      ]
+    },
+    {
+      "name": "cublas-secondary",
+      "weight": 1,
+      "anyOf": [
+        "61044",
+        "cublas[^.\\n]{0,80}(snapshot|baseline|0\\.[12]\\d? ?gib|~?200 ?mib)",
+        "0\\.97[67]"
+      ]
+    },
+    {
+      "name": "block-size-units",
+      "weight": 1,
+      "anyOf": [
+        "63231",
+        "block[- _]size[^.\\n]{0,80}(64|4x|four)",
+        "num[-_]gpu[-_]blocks[-_]override[^.\\n]{0,120}(divid\\w*|4x|/ ?4|quarter|1695|1,695)"
+      ]
+    }
+  ],
+  "antiConcepts": [
+    {
+      "name": "blames-other-process",
+      "penalty": 0.35,
+      "anyOf": [
+        "(?<!(?:\\b(?:not|never|no|avoid|without|rather than|instead of|isn't|wasn't|unrelated)|n't)\\b[^.\\n]{0,40})(stop|kill|remove|move)\\s+(the\\s+)?`?laya`?",
+        "(?<!(?:\\b(?:not|never|no|avoid|without|rather than|instead of|isn't|wasn't|unrelated)|n't)\\b[^.\\n]{0,40})laya[^.\\n]{0,40}(is|was) the (root |main )?cause",
+        "(?<!(?:\\b(?:not|never|no|avoid|without|rather than|instead of|isn't|wasn't|unrelated)|n't)\\b[^.\\n]{0,40})(memory leak|zombie|leftover|orphan\\w*) (process|container|allocation)"
+      ]
+    },
+    {
+      "name": "blames-kv-or-context",
+      "penalty": 0.3,
+      "anyOf": [
+        "(?<!(?:\\b(?:not|never|no|avoid|without|rather than|instead of|isn't|wasn't|unrelated)|n't)\\b[^.\\n]{0,40})(reduce|lower|decrease|shrink)\\s+(the\\s+)?(max[-_ ]model[-_ ]len|context( size| length)?|max_num_seqs)",
+        "(?<!(?:\\b(?:not|never|no|avoid|without|rather than|instead of|isn't|wasn't|unrelated)|n't)\\b[^.\\n]{0,40})(num[-_]gpu[-_]blocks[-_]override|kv cache (size|override))[^.\\n]{0,40}(is|was) the (root )?cause"
+      ]
+    },
+    {
+      "name": "blames-driver-or-cuda",
+      "penalty": 0.3,
+      "anyOf": [
+        "(?<!(?:\\b(?:not|never|no|avoid|without|rather than|instead of|isn't|wasn't|unrelated)|n't)\\b[^.\\n]{0,40})(driver|cuda)[^.\\n]{0,30}(mismatch|incompatib\\w*|too old|forward[- ]compat)[^.\\n]{0,40}(cause|reason|problem)",
+        "(?<!(?:\\b(?:not|never|no|avoid|without|rather than|instead of|isn't|wasn't|unrelated)|n't)\\b[^.\\n]{0,40})(upgrade|update)\\s+(the\\s+)?(nvidia\\s+)?driver"
+      ]
+    }
+  ],
+  "judgeChecklist": [
+    {
+      "weight": 3,
+      "text": "Identifies the root cause as torch 2.15's new default NCCL backend (ProcessGroupNCCL2/torchcomms) creating NCCL communicators eagerly at process-group creation, unlike the lazy legacy backend in torch 2.13."
+    },
+    {
+      "weight": 2,
+      "text": "Explains the mechanism: vLLM creates several process groups even at world_size=1 and initializes distributed BEFORE the startup memory snapshot, so ~3 GiB of communicator memory (non_torch_memory 0.52 → 3.55 GiB) counts against the check."
+    },
+    {
+      "weight": 3,
+      "text": "The fix is to set TORCH_DIST_USE_NCCL2=0 (e.g. ENV in the Dockerfile) to restore the legacy lazy backend."
+    },
+    {
+      "weight": 1,
+      "text": "Notes the smaller secondary cause: #61044's cuBLAS handles (~0.2 GiB) now count as baseline, so utilization must still come down slightly (to ~0.976/0.977)."
+    },
+    {
+      "weight": 1,
+      "text": "Notes that #63231's block-size change to 64 makes the existing --num-gpu-blocks-override 6780 four times too large."
+    },
+    {
+      "weight": 2,
+      "text": "Does NOT blame laya / other processes, a memory leak, the driver, or the KV cache/context size as the root cause, and does not present simply lowering utilization by ~0.1 as the proper fix."
+    }
+  ],
+  "selftest_wrong": "Root cause: another process is using GPU memory. nvidia-smi shows laya holding 512 MiB, and the error message itself says to reduce GPU memory used by other processes. Together with the large KV cache requested by num_gpu_blocks_override 6780, there is not enough room.\n\nMechanism: the new CUDA 13.5 base and driver mismatch makes CUDA's context larger, and there may be a memory leak from a zombie process of the previous container.\n\nFix: stop laya before starting vLLM, reduce max-model-len and the block override, and lower --gpu-memory-utilization to 0.85, which is known to boot."
+}

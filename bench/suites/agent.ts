@@ -17,7 +17,7 @@
  * keeps pointed at the running config.
  */
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -62,19 +62,37 @@ export interface Check {
   note?: string;
 }
 
+/** validate() may also return task-specific metrics (e.g. hiddenPassed/hiddenTotal), merged into the result. */
+export interface Validation {
+  checks: Check[];
+  metrics?: Metrics;
+  /** Extra data stored in the result's details (e.g. the files the agent changed). */
+  details?: Record<string, unknown>;
+}
+
 export interface AgentTask {
   id: string;
   prompt: string;
   /** Build the fixture in an empty dir. */
   setup(dir: string): void;
-  validate(dir: string, trace: Trace): Check[];
+  validate(dir: string, trace: Trace): Check[] | Validation;
   /**
    * For --selftest: put `dir` in the solved state and return the trace a
    * sensible agent would have produced. validate() must pass on it, and must
    * fail on the untouched fixture with an empty trace.
    */
   solve(dir: string): Partial<Trace>;
+  /**
+   * Hidden-test tasks only: apply the tempting caller-side patch. --selftest
+   * requires it to pass the visible test but fail some hidden test, which
+   * proves the hidden tests discriminate root-cause fixes from symptom fixes.
+   */
+  symptomPatch?(dir: string): void;
+  /** Optional second wrong fix with the same selftest requirement (e.g. helper fixed but a caller's old compensation kept). */
+  incompletePatch?(dir: string): void;
 }
+
+export const asValidation = (r: Check[] | Validation): Validation => (Array.isArray(r) ? { checks: r } : r);
 
 export function emptyTrace(over: Partial<Trace> = {}): Trace {
   return {
@@ -243,21 +261,25 @@ export const agent: Suite = {
         try {
           task.setup(dir);
           const trace = await runPi(ctx, dir, task.prompt);
-          const checks = task.validate(dir, trace);
+          const { checks, metrics: taskMetrics, details: taskDetails } = asValidation(task.validate(dir, trace));
+          // Beside the dir, not in it: validate() has run, but the fixture stays as the agent left it.
+          if (ctx.args.keep) writeFileSync(`${dir}.trace.json`, JSON.stringify({ trace, checks }, null, 1));
           const v = verdict(checks);
           const ok = v.ok && !trace.error;
-          const m = { ...traceMetrics(trace), processOk: v.processOk ? 1 : 0 };
+          const m = { ...traceMetrics(trace), ...taskMetrics, processOk: v.processOk ? 1 : 0 };
           out.push({
             ...base, ok, score: ok ? 1 : 0, metrics: m, error: trace.error,
             details: {
               checks,
               tools: trace.toolCalls.map((c) => ({ name: c.name, args: c.args, isError: c.isError, durationMs: c.durationMs })),
               finalText: trace.finalText,
+              ...taskDetails,
             },
           });
           const failed = checks.filter((c) => !c.ok);
           ctx.log(
-            `  ${task.id.padEnd(16)} rep ${rep}  ${ok ? "PASS" : "FAIL"}${v.processOk ? "" : " (process)"}` +
+            `  ${task.id.padEnd(20)} rep ${rep}  ${ok ? "PASS" : "FAIL"}${v.processOk ? "" : " (process)"}` +
+            (m.hiddenTotal != null ? `  hidden ${m.hiddenPassed}/${m.hiddenTotal}` : "") +
             `  ${trace.wallSec.toFixed(1)}s  ${trace.turns} turns  ${trace.toolCalls.length} tools` +
             ` [${trace.toolCalls.map((c) => c.name).join(",")}]  ${trace.outputTokens} out tok` +
             (trace.error ? `\n    error: ${trace.error}` : "") +
@@ -267,7 +289,8 @@ export const agent: Suite = {
           out.push({ ...base, ok: false, error: (e as Error).message });
           ctx.log(`  ${task.id}  ERROR: ${(e as Error).message}`);
         } finally {
-          rmSync(dir, { recursive: true, force: true });
+          if (ctx.args.keep) ctx.log(`    kept ${dir} (trace: ${dir}.trace.json)`);
+          else rmSync(dir, { recursive: true, force: true });
         }
       }
     return out;
@@ -276,7 +299,11 @@ export const agent: Suite = {
   /** passRate, plus median wall time over PASSING tasks = "effective time per task". */
   summarize(results) {
     const pass = results.filter((r) => r.ok);
+    const hid = results.filter((r) => r.metrics.hiddenTotal != null);
+    const hidTotal = hid.reduce((a, r) => a + (r.metrics.hiddenTotal as number), 0);
     return {
+      // Pooled over hidden-test tasks: partial root-cause understanding, not just pass/fail.
+      hiddenRate: hidTotal ? hid.reduce((a, r) => a + (r.metrics.hiddenPassed as number), 0) / hidTotal : null,
       passRate: results.length ? pass.length / results.length : null,
       processRate: mean(results.filter((r) => r.metrics.processOk != null).map((r) => r.metrics.processOk as number)),
       wallSecPass: medianOf(pass, (r) => r.metrics.wallSec),

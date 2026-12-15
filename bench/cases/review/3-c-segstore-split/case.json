@@ -1,0 +1,67 @@
+{
+  "description": "Hard. ~450-line refactor of a C segmented log: config parsing and compaction move to their own files, config becomes table-driven, segment order flips from newest-first to oldest-first, the goto cleanup in the copy loop becomes a read_record() helper. Decoys are deliberate, correct changes that look risky.",
+  "bugs": [
+    {
+      "id": "lost-retain-default",
+      "file": "src/config.c",
+      "line": 22,
+      "match": "{ .name = \"retain_segments\", .offset = offsetof(struct ss_config, retain_segments) },",
+      "issue": "default|dflt|zero|\\b0\\b|retain",
+      "explanation": "The table entry has no .dflt, so retain_segments defaults to 0 instead of DEFAULT_RETAIN_SEGMENTS (4): without a config file ss_trim() deletes every sealed segment."
+    },
+    {
+      "id": "leak-on-write-error",
+      "file": "src/compact.c",
+      "line": 49,
+      "match": "return -1;",
+      "issue": "leak|clos|handle|descriptor|\\bfds?\\b|resource",
+      "explanation": "The old goto-out path always fclose(in); the new early return on a write failure frees buf but leaks the input FILE (one fd per failed compaction)."
+    },
+    {
+      "id": "compact-loop-wrong-end",
+      "file": "src/compact.c",
+      "line": 73,
+      "match": "for (i = 1; i < s->nsegs; i++) {",
+      "issue": "active|oldest|newest|order|sort|ids\\[0\\]|i ?= ?0|skip|first|last|nsegs ?- ?1|sealed|overwrit|data loss|lose|lost",
+      "explanation": "Loop bounds are left over from newest-first order. With ids now oldest-first it skips the oldest sealed segment ids[0] and copies the ACTIVE segment; the rename then overwrites ids[0] (its records lost) and the active segment's records are duplicated. Should be i = 0; i < s->nsegs - 1."
+    }
+  ],
+  "decoys": [
+    {
+      "file": "src/segstore.c",
+      "line": 134,
+      "match": "s->active_size + need > s->cfg.max_segment_bytes",
+      "note": ">= became >, intentionally and commented: an exactly-full segment still fits."
+    },
+    {
+      "file": "src/segstore.c",
+      "line": 25,
+      "match": "return (x > y) - (x < y);",
+      "note": "Comparator rewrite fixes the old (int) subtraction overflow; ascending order is the point of the change."
+    },
+    {
+      "file": "src/compact.c",
+      "line": 53,
+      "match": "(void)fclose(in);",
+      "note": "Ignoring fclose on a read-only stream is fine."
+    },
+    {
+      "file": "src/config.c",
+      "line": 62,
+      "match": "(void)fclose(f);",
+      "note": "Same, read-only config file."
+    },
+    {
+      "file": "src/segstore.c",
+      "line": 164,
+      "match": "memmove(s->ids, s->ids + i, (s->nsegs - i) * sizeof *s->ids);",
+      "note": "Correct: drops the i oldest ids that were actually unlinked, also on a partial failure."
+    },
+    {
+      "file": "src/compact.c",
+      "line": 88,
+      "match": "for (i = 1; i < s->nsegs - 1; i++) {",
+      "note": "The delete loop IS correct for oldest-first order (keeps ids[0] = merged result and the active segment)."
+    }
+  ]
+}
