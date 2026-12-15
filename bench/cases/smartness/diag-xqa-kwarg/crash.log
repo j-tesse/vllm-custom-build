@@ -1,0 +1,93 @@
+$ docker logs --tail 200 vllm_qwen_3_8_qat
+(APIServer pid=1) INFO 09-04 21:12:40 [startup.py:38]        █     █     █▄   ▄█
+(APIServer pid=1) INFO 09-04 21:12:40 [startup.py:38]  ▄▄ ▄█ █     █     █ ▀▄▀ █  version 0.24.0rc1.dev388+g9f1c02be4
+(APIServer pid=1) INFO 09-04 21:12:40 [startup.py:38]   █▄█▀ █     █     █     █  model   unsloth/Qwen3.8-27B-NVFP4
+(APIServer pid=1) INFO 09-04 21:12:40 [startup.py:38]    ▀▀  ▀▀▀▀▀ ▀▀▀▀▀ ▀     ▀
+(APIServer pid=1) INFO 09-04 21:12:40 [startup.py:96] non-default args: {'model_tag': 'unsloth/Qwen3.8-27B-NVFP4', 'enable_auto_tool_choice': True, 'tool_call_parser': 'qwen3_coder', 'model': 'unsloth/Qwen3.8-27B-NVFP4', 'max_model_len': 131072, 'quantization': 'compressed-tensors', 'reasoning_parser': 'qwen3', 'gpu_memory_utilization': 0.982, 'kv_cache_dtype': 'fp8', 'enable_prefix_caching': True, 'max_num_seqs': 2, 'speculative_config': {'method': 'mtp', 'num_speculative_tokens': 4}}
+(APIServer pid=1) WARNING 09-04 21:12:40 [interface.py:1652] Unknown vLLM environment variable detected: VLLM_VERSION
+(APIServer pid=1) WARNING 09-04 21:12:40 [interface.py:1652] Unknown vLLM environment variable detected: VLLM_FLASH_ATTN_SRC_DIR
+(APIServer pid=1) INFO 09-04 21:12:41 [model.py:771] Resolved architecture: Qwen3_8ForConditionalGeneration
+(APIServer pid=1) INFO 09-04 21:12:41 [model.py:2361] Using max model len 131072
+(APIServer pid=1) INFO 09-04 21:12:42 [model.py:771] Resolved architecture: Qwen3_8MTP
+(APIServer pid=1) INFO 09-04 21:12:42 [cache.py:244] Using fp8 data type to store kv cache. It reduces the GPU memory footprint and boosts the performance. Meanwhile, it may cause accuracy drop without a proper scaling factor.
+(APIServer pid=1) WARNING 09-04 21:12:42 [vllm.py:2398] max_num_scheduled_tokens is set to 2048 based on the speculative decoding settings. This may lead to suboptimal performance. Consider increasing max_num_batched_tokens to accommodate the additional draft token slots, or decrease num_speculative_tokens or max_num_seqs.
+(APIServer pid=1) INFO 09-04 21:12:42 [compilation.py:431] Enabled custom fusions: norm_quant, act_quant
+(EngineCore pid=312) INFO 09-04 21:12:47 [core.py:151] Initializing a V1 LLM engine (v0.24.0rc1.dev388+g9f1c02be4) with config: model='unsloth/Qwen3.8-27B-NVFP4', speculative_config=SpeculativeConfig(method='mtp', model='unsloth/Qwen3.8-27B-NVFP4', num_spec_tokens=4), dtype=torch.bfloat16, max_seq_len=131072, quantization=compressed-tensors, kv_cache_dtype=fp8, device_config=cuda, enable_prefix_caching=True, compilation_config={'level': 3, 'cudagraph_mode': 'FULL_AND_PIECEWISE', ...}
+(EngineCore pid=312) INFO 09-04 21:12:47 [parallel_state.py:1941] world_size=1 rank=0 local_rank=0 distributed_init_method=file:///tmp/vllm_dist_0b6e1c2a9d1f4e05 backend=nccl
+(EngineCore pid=312) WARNING 09-04 21:12:47 [flashinfer.py:151] FlashInfer's precompiled kernels are missing or do not match flashinfer-python 0.6.14 (flashinfer-cubin 0.6.14, flashinfer-jit-cache not installed). FlashInfer then downloads and compiles kernels at runtime, which slows the first requests.
+(EngineCore pid=312) INFO 09-04 21:12:48 [model_runner.py:409] Loading model from scratch...
+(EngineCore pid=312) INFO 09-04 21:12:48 [compressed_tensors_moe.py:612] Using NvFp4 MoE backend: FLASHINFER_CUTLASS
+(EngineCore pid=312) INFO 09-04 21:12:48 [weight_utils.py:1071] Filesystem type for checkpoints: EXT4. Checkpoint size: 17.66 GiB. Available RAM: 84.02 GiB.
+Loading safetensors checkpoint shards: 100% Completed | 4/4 [00:05<00:00,  1.31s/it]
+
+(EngineCore pid=312) INFO 09-04 21:12:54 [default_loader.py:552] Loading weights took 5.27 seconds
+(EngineCore pid=312) INFO 09-04 21:12:54 [utils.py:402] Backends selected for Qwen3_8ForConditionalGeneration (unsloth/Qwen3.8-27B-NVFP4):
+(EngineCore pid=312) INFO 09-04 21:12:54 [utils.py:402]   attention |    16 | FLASHINFER               | model.layers.[3,7,...,63].self_attn.attn
+(EngineCore pid=312) INFO 09-04 21:12:54 [utils.py:402]   attention |    48 | GDN                      | model.layers.*.linear_attn
+(EngineCore pid=312) INFO 09-04 21:12:54 [utils.py:402]   linear    |   321 | compressed-tensors nvfp4 | model.layers.*.{mlp,self_attn,linear_attn}
+(EngineCore pid=312) INFO 09-04 21:12:55 [flashinfer.py:1388] Using FlashInfer XQA decode kernel (SM120, fp8 KV, q_len_per_req up to 5).
+(EngineCore pid=312) INFO 09-04 21:12:56 [model_runner.py:449] Model loading took 18.21 GiB memory and 7.904130 seconds
+(EngineCore pid=312) INFO 09-04 21:12:56 [topk_topp_sampler.py:119] Using FlashInfer for top-p & top-k sampling.
+(EngineCore pid=312) INFO 09-04 21:13:21 [backends.py:913] Using cache directory: /root/.cache/vllm/torch_compile_cache/0c4a7d2b19/rank_0_0/backbone for vLLM's torch.compile
+(EngineCore pid=312) INFO 09-04 21:13:21 [backends.py:973] Dynamo bytecode transform time: 21.88 s
+(EngineCore pid=312) INFO 09-04 21:13:39 [backends.py:302] Compiling a graph for compile range (1, 2048) takes 15.40 s
+(EngineCore pid=312) INFO 09-04 21:13:41 [monitor.py:41] torch.compile took 42.93 s in total
+(EngineCore pid=312) INFO 09-04 21:13:52 [gpu_worker.py:841] Available KV cache memory: 9.86 GiB
+(EngineCore pid=312) INFO 09-04 21:13:52 [kv_cache_utils.py:1196] GPU KV cache size: 141,312 tokens, Maximum concurrency for 131,072 tokens per request: 1.08x
+(EngineCore pid=312) INFO 09-04 21:13:53 [kernel_warmup.py:663] Using FlashInfer managed autotune cache (root=flashinfer default). Pass --disable-flashinfer-autotune to skip autotuning.
+2026-09-04 21:13:53,201 - INFO - autotuner.py:1131 - flashinfer.jit: [Autotuner]: Autotuning process starts ...
+2026-09-04 21:13:58,644 - WARNING - autotuner.py:1092 - flashinfer.jit: [Autotuner]: No valid tactic found for fp4_gemm with shape (1, 5120, 17408); falling back to default tactic
+2026-09-04 21:14:00,019 - INFO - autotuner.py:1156 - flashinfer.jit: [Autotuner]: Autotuning process ends
+[rank0]:[W904 21:14:01.338104552 CUDACachingAllocator.cpp:623] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 6291456, total: 33698480128).
+Capturing CUDA graphs (mixed prefill-decode, PIECEWISE):   0%|          | 0/11 [00:00<?, ?it/s]
+Capturing CUDA graphs (mixed prefill-decode, PIECEWISE): 100%|██████████| 11/11 [00:06<00:00,  1.71it/s]
+Capturing CUDA graphs (decode, FULL):   0%|          | 0/7 [00:00<?, ?it/s]
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796] EngineCore failed to start.
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796] Traceback (most recent call last):
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core.py", line 1767, in run_engine_core
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]     engine_core = EngineCoreProc(*args, engine_index=dp_rank, **kwargs)
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core.py", line 1431, in __init__
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]     super().__init__(
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core.py", line 186, in __init__
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]     kv_cache_config = self._initialize_kv_caches(vllm_config)
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core.py", line 411, in _initialize_kv_caches
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]     compilation_times = self.model_executor.compile_or_warm_up_model()
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/executor/abstract.py", line 138, in compile_or_warm_up_model
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]     return self.collective_rpc(
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/executor/uniproc_executor.py", line 103, in collective_rpc
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]     result = run_method(self.driver_worker, method, args, kwargs)
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/serial_utils.py", line 502, in run_method
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]     return func(*args, **kwargs)
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/worker/gpu_worker.py", line 1161, in compile_or_warm_up_model
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]     cuda_graph_memory_bytes = self.model_runner.capture_model()
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/worker/gpu/model_runner.py", line 1201, in capture_model
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]     self.cudagraph_manager.capture(
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/worker/gpu/cudagraph_utils.py", line 540, in capture
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]     forward_fn(CUDAGraphMode.FULL)
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/worker/gpu/cudagraph_utils.py", line 377, in forward_fn
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]     model_output = model(**model_inputs)
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]   File "/usr/local/lib/python3.12/dist-packages/torch/nn/modules/module.py", line 1779, in _wrapped_call_impl
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]     return self._call_impl(*args, **kwargs)
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]   File "/usr/local/lib/python3.12/dist-packages/vllm/compilation/cuda_graph.py", line 296, in __call__
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]     return self.runnable(*args, **kwargs)
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]   File "<eval_with_key>.98", line 412, in forward
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]     unified_attention_with_output_3 = torch.ops.vllm.unified_attention_with_output(...)
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]   File "/usr/local/lib/python3.12/dist-packages/torch/_ops.py", line 1269, in __call__
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]     return self._op(*args, **kwargs)
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]   File "/usr/local/lib/python3.12/dist-packages/vllm/model_executor/layers/attention/attention.py", line 857, in unified_attention_with_output
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]     self.impl.forward(
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/attention/backends/flashinfer.py", line 3144, in forward
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]     flashinfer_xqa_batch_decode_with_kv_cache(
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]   File "/usr/local/lib/python3.12/dist-packages/vllm/utils/flashinfer.py", line 267, in wrapper
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]     return impl(*args, **kwargs)
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796] TypeError: xqa_batch_decode_with_kv_cache() got an unexpected keyword argument 'q_cu_seq_lens'
+(EngineCore pid=312) ERROR 09-04 21:14:08 [core.py:1796]
+(APIServer pid=1) ERROR 09-04 21:14:09 [core_client.py:722] Engine core initialization failed. See root cause above. Failed core proc(s): {'EngineCore': 1}
+(APIServer pid=1) Traceback (most recent call last):
+(APIServer pid=1)   File "/usr/local/bin/vllm", line 10, in <module>
+(APIServer pid=1)     sys.exit(main())
+(APIServer pid=1)   ...
+(APIServer pid=1) RuntimeError: Engine core initialization failed. See root cause above. Failed core proc(s): {'EngineCore': 1}
+
+$ docker inspect -f '{{.State.Status}} restarts={{.RestartCount}}' vllm_qwen_3_8_qat
+restarting restarts=14

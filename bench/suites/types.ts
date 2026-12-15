@@ -9,13 +9,15 @@ export interface Args {
   /** Substring filter on scenario names. */
   filter: string | null;
   judge: boolean;
-  /** pi --thinking level for the agent suite. */
+  /** pi --thinking level for the agent suite; reasoning_effort for review. */
   thinking: string;
   save: boolean;
   report: boolean;
   selftest: boolean;
   /** Agent suite per-task timeout, seconds. */
   taskTimeout: number;
+  /** Agent suite: leave fixture dirs in tmp for inspection. */
+  keep: boolean;
 }
 
 export interface Ctx {

@@ -1,0 +1,46 @@
+$ ./vllm.sh rec 4m && docker logs -f vllm_gemma4-31b-nvfp4-mtp
+(APIServer pid=1) INFO 11-26 14:02:19 [startup.py:38]        █     █     █▄   ▄█
+(APIServer pid=1) INFO 11-26 14:02:19 [startup.py:38]  ▄▄ ▄█ █     █     █ ▀▄▀ █  version 0.34.1rc1.dev212+g46e324e58
+(APIServer pid=1) INFO 11-26 14:02:19 [startup.py:38]   █▄█▀ █     █     █     █  model   RedHatAI/gemma-4-31B-it-NVFP4
+(APIServer pid=1) INFO 11-26 14:02:19 [startup.py:38]    ▀▀  ▀▀▀▀▀ ▀▀▀▀▀ ▀     ▀
+(APIServer pid=1) INFO 11-26 14:02:19 [startup.py:96] non-default args: {'model_tag': 'RedHatAI/gemma-4-31B-it-NVFP4', 'enable_auto_tool_choice': True, 'tool_call_parser': 'gemma4', 'model': 'RedHatAI/gemma-4-31B-it-NVFP4', 'max_model_len': 105000, 'reasoning_parser': 'gemma4', 'gpu_memory_utilization': 0.982, 'kv_cache_dtype': 'fp8', 'enable_prefix_caching': True, 'max_num_batched_tokens': 4096, 'max_num_seqs': 6, 'num_gpu_blocks_override': 6780, 'speculative_config': {'method': 'mtp', 'model': 'google/gemma-4-31B-it-assistant', 'num_speculative_tokens': 5}, 'kernel_config': {'enable_flashinfer_autotune': False}}
+(APIServer pid=1) WARNING 11-26 14:02:19 [interface.py:1691] Unknown vLLM environment variable detected: VLLM_VERSION
+(APIServer pid=1) WARNING 11-26 14:02:19 [interface.py:1691] Unknown vLLM environment variable detected: VLLM_FLASH_ATTN_SRC_DIR
+(APIServer pid=1) INFO 11-26 14:02:20 [model.py:788] Resolved architecture: Gemma4ForConditionalGeneration
+(APIServer pid=1) INFO 11-26 14:02:20 [model.py:2404] Using max model len 105000
+(APIServer pid=1) INFO 11-26 14:02:21 [model.py:788] Resolved architecture: Gemma4AssistantForCausalLM
+(APIServer pid=1) INFO 11-26 14:02:21 [cache.py:251] Using fp8 data type to store kv cache. It reduces the GPU memory footprint and boosts the performance. Meanwhile, it may cause accuracy drop without a proper scaling factor.
+(APIServer pid=1) INFO 11-26 14:02:21 [vllm.py:923] Auto-enabling VLLM_USE_BREAKABLE_CUDAGRAPH=1. Set VLLM_USE_BREAKABLE_CUDAGRAPH=0 to opt out.
+(APIServer pid=1) INFO 11-26 14:02:21 [compilation.py:446] Enabled custom fusions: norm_quant, act_quant
+(APIServer pid=1) WARNING 11-26 14:02:23 [encoder_cache_manager.py:456] Raising encoder_cache_size from 4096 to 4352 tokens so one image item fits.
+(APIServer pid=1) INFO 11-26 14:02:23 [numa_utils.py:575] Automatic NUMA binding unavailable on this host; starting unbound. Enable debug logging for the skip reason.
+(EngineCore pid=418) INFO 11-26 14:02:27 [core.py:156] Initializing a V1 LLM engine (v0.34.1rc1.dev212+g46e324e58) with config: model='RedHatAI/gemma-4-31B-it-NVFP4', speculative_config=SpeculativeConfig(method='mtp', model='google/gemma-4-31B-it-assistant', num_spec_tokens=5), dtype=torch.bfloat16, max_seq_len=105000, quantization=modelopt_fp4, kv_cache_dtype=fp8, enable_prefix_caching=True, ...
+(EngineCore pid=418) INFO 11-26 14:02:27 [parallel_state.py:1981] world_size=1 rank=0 local_rank=0 distributed_init_method=file:///tmp/vllm_dist_5ac0e93f71d04b2d8c0a6e2d74f1a7b3 backend=nccl
+(EngineCore pid=418) INFO 11-26 14:02:29 [parallel_state.py:2461] rank 0 in world size 1 is assigned as DP rank 0, PP rank 0, PCP rank 0, TP rank 0, ETP rank 0, EP rank 0, EPLB rank N/A
+(EngineCore pid=418) WARNING 11-26 14:02:29 [flashinfer.py:151] FlashInfer's precompiled kernels are missing or do not match flashinfer-python 0.7.4 (flashinfer-cubin 0.7.4, flashinfer-jit-cache not installed). FlashInfer then downloads and compiles kernels at runtime, which slows the first requests.
+(EngineCore pid=418) INFO 11-26 14:02:29 [cuda.py:240] NVIDIA Confidential Computing not detected via NVML
+(EngineCore pid=418) ERROR 11-26 14:02:29 [core.py:1796] EngineCore failed to start.
+(EngineCore pid=418) ERROR 11-26 14:02:29 [core.py:1796] Traceback (most recent call last):
+(EngineCore pid=418) ERROR 11-26 14:02:29 [core.py:1796]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core.py", line 1767, in run_engine_core
+(EngineCore pid=418) ERROR 11-26 14:02:29 [core.py:1796]     engine_core = EngineCoreProc(*args, engine_index=dp_rank, **kwargs)
+(EngineCore pid=418) ERROR 11-26 14:02:29 [core.py:1796]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core.py", line 1431, in __init__
+(EngineCore pid=418) ERROR 11-26 14:02:29 [core.py:1796]     super().__init__(
+(EngineCore pid=418) ERROR 11-26 14:02:29 [core.py:1796]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core.py", line 167, in __init__
+(EngineCore pid=418) ERROR 11-26 14:02:29 [core.py:1796]     self.model_executor = executor_class(vllm_config)
+(EngineCore pid=418) ERROR 11-26 14:02:29 [core.py:1796]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/executor/abstract.py", line 123, in __init__
+(EngineCore pid=418) ERROR 11-26 14:02:29 [core.py:1796]     self._init_executor()
+(EngineCore pid=418) ERROR 11-26 14:02:29 [core.py:1796]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/executor/uniproc_executor.py", line 69, in _init_executor
+(EngineCore pid=418) ERROR 11-26 14:02:29 [core.py:1796]     self.driver_worker.init_device()
+(EngineCore pid=418) ERROR 11-26 14:02:29 [core.py:1796]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/worker/worker_base.py", line 413, in init_device
+(EngineCore pid=418) ERROR 11-26 14:02:29 [core.py:1796]     self.worker.init_device()  # type: ignore
+(EngineCore pid=418) ERROR 11-26 14:02:29 [core.py:1796]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/worker/gpu_worker.py", line 605, in init_device
+(EngineCore pid=418) ERROR 11-26 14:02:29 [core.py:1796]     self.requested_memory = request_memory(
+(EngineCore pid=418) ERROR 11-26 14:02:29 [core.py:1796]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/worker/utils.py", line 846, in request_memory
+(EngineCore pid=418) ERROR 11-26 14:02:29 [core.py:1796]     raise ValueError(
+(EngineCore pid=418) ERROR 11-26 14:02:29 [core.py:1796] ValueError: Free memory on device cuda:0 (27.83/31.38 GiB) on startup is less than desired GPU memory utilization (0.982, 30.82 GiB). Decrease GPU memory utilization or reduce GPU memory used by other processes.
+(EngineCore pid=418) ERROR 11-26 14:02:29 [core.py:1796]
+(APIServer pid=1) ERROR 11-26 14:02:30 [core_client.py:722] Engine core initialization failed. See root cause above. Failed core proc(s): {'EngineCore': 1}
+(APIServer pid=1) RuntimeError: Engine core initialization failed. See root cause above. Failed core proc(s): {'EngineCore': 1}
+
+$ docker inspect -f '{{.State.Status}} restarts={{.RestartCount}}' vllm_gemma4-31b-nvfp4-mtp
+restarting restarts=23

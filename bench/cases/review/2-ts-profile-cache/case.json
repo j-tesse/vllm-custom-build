@@ -1,0 +1,25 @@
+{
+  "description": "Medium. Profile service gains a TTL cache, bounded-concurrency follower fetch and paging. The refactor moves the fetch into load() and loses the await inside try/catch; the new handler passes paginate()'s two numeric args in the wrong order.",
+  "bugs": [
+    {
+      "id": "missing-await-in-try",
+      "file": "src/profiles/service.ts",
+      "line": 38,
+      "match": "return this.load(id);",
+      "issue": "await|reject|catch|not.?found|404|guest",
+      "explanation": "`return this.load(id)` inside try without await: the rejection settles after the try block has exited, so the catch never sees it. A 404 now propagates instead of returning GUEST_PROFILE (and one missing follower fails the whole followers list)."
+    },
+    {
+      "id": "paginate-args-swapped",
+      "file": "src/profiles/routes.ts",
+      "line": 19,
+      "match": "paginate(followers, limit, offset)",
+      "issue": "swap|order|revers|offset|limit",
+      "explanation": "paginate(items, offset, limit) is called as (items, limit, offset): ?offset=0 returns an empty page and the default request skips the first 20 followers."
+    }
+  ],
+  "decoys": [
+    { "file": "src/profiles/service.ts", "line": 36, "match": "hit.expiresAt > this.now()", "note": "Correct strict comparison for a TTL." },
+    { "file": "src/util/paging.ts", "line": 36, "match": "const i = next++;", "note": "Shared counter across workers is safe: JS is single-threaded and the read+increment has no await between them." }
+  ]
+}

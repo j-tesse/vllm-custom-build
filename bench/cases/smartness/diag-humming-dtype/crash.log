@@ -1,0 +1,54 @@
+$ ./vllm.sh rec 1 && docker logs -f vllm_qwen_3_8_qat
+(APIServer pid=1) INFO 10-12 22:31:07 [startup.py:38]        █     █     █▄   ▄█
+(APIServer pid=1) INFO 10-12 22:31:07 [startup.py:38]  ▄▄ ▄█ █     █     █ ▀▄▀ █  version 0.31.0rc1.dev77+ge0317b28c
+(APIServer pid=1) INFO 10-12 22:31:07 [startup.py:38]   █▄█▀ █     █     █     █  model   unsloth/Qwen3.8-27B-NVFP4
+(APIServer pid=1) INFO 10-12 22:31:07 [startup.py:38]    ▀▀  ▀▀▀▀▀ ▀▀▀▀▀ ▀     ▀
+(APIServer pid=1) INFO 10-12 22:31:07 [startup.py:96] non-default args: {'model_tag': 'unsloth/Qwen3.8-27B-NVFP4', 'enable_auto_tool_choice': True, 'tool_call_parser': 'qwen3_coder', 'model': 'unsloth/Qwen3.8-27B-NVFP4', 'max_model_len': 131072, 'quantization': 'compressed-tensors', 'reasoning_parser': 'qwen3', 'gpu_memory_utilization': 0.982, 'kv_cache_dtype': 'bfloat16', 'enable_prefix_caching': True, 'max_num_seqs': 2, 'speculative_config': {'method': 'mtp', 'num_speculative_tokens': 4}}
+(APIServer pid=1) WARNING 10-12 22:31:07 [interface.py:1688] Unknown vLLM environment variable detected: VLLM_VERSION
+(APIServer pid=1) WARNING 10-12 22:31:07 [interface.py:1688] Unknown vLLM environment variable detected: VLLM_FLASH_ATTN_SRC_DIR
+(APIServer pid=1) INFO 10-12 22:31:08 [model.py:784] Resolved architecture: Qwen3_8ForConditionalGeneration
+(APIServer pid=1) WARNING 10-12 22:31:08 [compressed_tensors.py:188] Checkpoint quantization_config was written by compressed-tensors 0.19.0; installed version is 0.17.0. Loading may fail or produce incorrect results if the format changed.
+(APIServer pid=1) Traceback (most recent call last):
+(APIServer pid=1)   File "/usr/local/bin/vllm", line 10, in <module>
+(APIServer pid=1)     sys.exit(main())
+(APIServer pid=1)              ^^^^^^
+(APIServer pid=1)   File "/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/cli/main.py", line 75, in main
+(APIServer pid=1)     args.dispatch_function(args)
+(APIServer pid=1)   File "/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/cli/serve.py", line 122, in cmd
+(APIServer pid=1)     uvloop.run(run_server(args))
+(APIServer pid=1)   File "/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/openai/api_server.py", line 1902, in run_server
+(APIServer pid=1)     await run_server_worker(listen_address, sock, args, **uvicorn_kwargs)
+(APIServer pid=1)   File "/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/openai/api_server.py", line 1921, in run_server_worker
+(APIServer pid=1)     async with build_async_engine_client(
+(APIServer pid=1)   File "/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/openai/api_server.py", line 179, in build_async_engine_client_from_engine_args
+(APIServer pid=1)     vllm_config = engine_args.create_engine_config(usage_context=usage_context)
+(APIServer pid=1)   File "/usr/local/lib/python3.12/dist-packages/vllm/engine/arg_utils.py", line 1834, in create_engine_config
+(APIServer pid=1)     model_config = self.create_model_config()
+(APIServer pid=1)   File "/usr/local/lib/python3.12/dist-packages/vllm/engine/arg_utils.py", line 1611, in create_model_config
+(APIServer pid=1)     return ModelConfig(
+(APIServer pid=1)   File "/usr/local/lib/python3.12/dist-packages/vllm/config/model.py", line 692, in __post_init__
+(APIServer pid=1)     self._verify_quantization()
+(APIServer pid=1)   File "/usr/local/lib/python3.12/dist-packages/vllm/config/model.py", line 1172, in _verify_quantization
+(APIServer pid=1)     quant_cls = me_quant.get_quantization_config(quant_method)
+(APIServer pid=1)   File "/usr/local/lib/python3.12/dist-packages/vllm/model_executor/layers/quantization/__init__.py", line 133, in get_quantization_config
+(APIServer pid=1)     from .compressed_tensors.compressed_tensors import CompressedTensorsConfig
+(APIServer pid=1)   File "/usr/local/lib/python3.12/dist-packages/vllm/model_executor/layers/quantization/compressed_tensors/compressed_tensors.py", line 41, in <module>
+(APIServer pid=1)     from vllm.model_executor.layers.quantization.compressed_tensors.compressed_tensors_moe import (  # noqa: E501
+(APIServer pid=1)   File "/usr/local/lib/python3.12/dist-packages/vllm/model_executor/layers/quantization/compressed_tensors/compressed_tensors_moe/__init__.py", line 12, in <module>
+(APIServer pid=1)     from .compressed_tensors_moe_wna16 import CompressedTensorsWNA16MoEMethod
+(APIServer pid=1)   File "/usr/local/lib/python3.12/dist-packages/vllm/model_executor/layers/quantization/compressed_tensors/compressed_tensors_moe/compressed_tensors_moe_wna16.py", line 30, in <module>
+(APIServer pid=1)     from vllm.model_executor.layers.quantization.utils.humming import (
+(APIServer pid=1)   File "/usr/local/lib/python3.12/dist-packages/vllm/model_executor/layers/quantization/utils/humming/__init__.py", line 4, in <module>
+(APIServer pid=1)     from .schema import (
+(APIServer pid=1)   File "/usr/local/lib/python3.12/dist-packages/vllm/model_executor/layers/quantization/utils/humming/schema.py", line 56, in <module>
+(APIServer pid=1)     humming_dtypes.float4e0m3: FP4_DTYPE,
+(APIServer pid=1)     ^^^^^^^^^^^^^^^^^^^^^^^^^
+(APIServer pid=1) AttributeError: module 'humming.dtypes' has no attribute 'float4e0m3'. Did you mean: 'float4e2m1'?
+
+$ docker inspect -f '{{.State.Status}} restarts={{.RestartCount}}' vllm_qwen_3_8_qat
+restarting restarts=9
+
+$ ./vllm.sh rec 4m && docker logs vllm_gemma4-31b-nvfp4-mtp 2>&1 | tail -3
+(APIServer pid=1)   File "/usr/local/lib/python3.12/dist-packages/vllm/model_executor/layers/quantization/utils/humming/schema.py", line 56, in <module>
+(APIServer pid=1)     humming_dtypes.float4e0m3: FP4_DTYPE,
+(APIServer pid=1) AttributeError: module 'humming.dtypes' has no attribute 'float4e0m3'. Did you mean: 'float4e2m1'?

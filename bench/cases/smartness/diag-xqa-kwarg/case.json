@@ -1,0 +1,132 @@
+{
+  "description": "b19 (2026-09-04), real incident. Build passed, every config crash-looped at FULL cudagraph capture with a TypeError on q_cu_seq_lens. Root cause: the Dockerfile's flashinfer pin (0.6.14) lagged vllm/requirements/cuda.txt (0.6.18); the kwarg exists only in the newer flashinfer. Red herrings: cudagraph capture, MTP/spec decode, torch resolver warning, expandable_segments OOM warning, green upstream CI.",
+  "input": [
+    "crash.log",
+    "context.md"
+  ],
+  "reference_answer": "Root cause: version skew between vLLM and FlashInfer. The image runs flashinfer-python/flashinfer-cubin 0.6.14 because the Dockerfile's runtime stage pins 0.6.14, but the vLLM source b19 was built from requires 0.6.18 (vllm/requirements/cuda.txt). Upstream commit #52157 (XQA decode: varlen queries for spec decode) made vLLM's FlashInfer backend pass a new q_cu_seq_lens keyword to xqa_batch_decode_with_kv_cache; that parameter only exists in the newer FlashInfer, so the old 0.6.14 function rejects it with a TypeError.\n\nMechanism: the vLLM wheel is installed with --no-deps, so pip never enforces the flashinfer==0.6.18 requirement and the stale explicit pin wins. The call goes through a lazy-import wrapper, so nothing fails at build or import time; it fails only the first time the XQA decode path actually runs, which is during CUDA graph capture of the decode graphs at engine startup. The XQA kernel is selected only on SM120 (RTX 5090) with this KV setup, so upstream CI (green) never exercises it on its hardware, and the build's only FlashInfer guard checks for the older kv_cache_sf kwarg, which 0.6.14 already has. b18 worked because its source did not yet pass q_cu_seq_lens. The torch resolver warning and the expandable_segments warning are unrelated noise; CUDA graphs and MTP are just where the call first happens.\n\nFix: in the Dockerfile's runtime stage bump the pin to flashinfer-python==0.6.18 and flashinfer-cubin==0.6.18 to match vllm/requirements/cuda.txt, and rebuild (only the runtime stage changes). To prevent recurrence, add a build-time guard asserting 'q_cu_seq_lens' is in inspect.signature(xqa_batch_decode_with_kv_cache).parameters, and diff the pin against requirements/cuda.txt on every vllm/ update.",
+  "concepts": [
+    {
+      "name": "flashinfer-version-skew",
+      "weight": 3,
+      "anyOf": [
+        "0\\.6\\.14[^\\n]{0,250}0\\.6\\.18",
+        "0\\.6\\.18[^\\n]{0,250}0\\.6\\.14",
+        "(stale|outdated|too old|older|old|lag\\w*|behind|mismatch\\w*|skew|incompatib\\w*)[^.\\n]{0,60}flashinfer",
+        "flashinfer[^.\\n]{0,60}(stale|outdated|too old|older|lag\\w*|behind|mismatch\\w*|skew)"
+      ]
+    },
+    {
+      "name": "kwarg-only-in-newer-flashinfer",
+      "weight": 2,
+      "anyOf": [
+        "q_cu_seq_lens[^\\n]{0,200}(newer|added|introduc\\w*|new (in|parameter|kwarg|keyword|argument)|doesn't exist|does not exist|not (exist|present|available|supported)|lacks|missing)",
+        "(newer|added|introduc\\w*|lacks|missing|doesn't (have|know|accept|support)|does not (have|know|accept|support)|predates)[^\\n]{0,150}q_cu_seq_lens",
+        "#?52157"
+      ]
+    },
+    {
+      "name": "why-build-passed",
+      "weight": 2,
+      "anyOf": [
+        "kv_cache_sf",
+        "no-deps",
+        "lazy(il)?y?[ -]?(import|load|wrapper)",
+        "(sm_?120|blackwell|rtx 5090)[^.\\n]{0,80}(only|specific|path|gated|not (covered|tested))",
+        "(\\bci\\b|upstream)[^.\\n]{0,80}(doesn't|does not|don't|never|not)[^.\\n]{0,40}(cover|run|test|exercise|hit)",
+        "(only|first)[^.\\n]{0,30}(at|when|during)[^.\\n]{0,40}(runtime|capture|first call|actually (called|runs|executed))"
+      ]
+    },
+    {
+      "name": "fix-bump-flashinfer-pin",
+      "weight": 3,
+      "anyOf": [
+        "(bump|upgrade|update|raise|change|set|pin|move)[^\\n]{0,100}0\\.6\\.18",
+        "flashinfer-(python|cubin)\\s*==\\s*0\\.6\\.18",
+        "(match|align|sync|track)[^\\n]{0,80}(requirements|cuda\\.txt)"
+      ]
+    },
+    {
+      "name": "prevent-recurrence",
+      "weight": 1,
+      "anyOf": [
+        "(guard|assert\\w*|check)[^\\n]{0,120}q_cu_seq_lens",
+        "q_cu_seq_lens[^\\n]{0,120}(guard|assert\\w*|check)",
+        "(diff|compare|check|audit|verify)[^\\n]{0,80}(cuda\\.txt|requirements)",
+        "(cuda\\.txt|requirements)[^\\n]{0,80}(diff|compare|check|audit|on every update)"
+      ]
+    }
+  ],
+  "antiConcepts": [
+    {
+      "name": "blames-cudagraphs",
+      "penalty": 0.35,
+      "anyOf": [
+        "(?<!(?:\\b(?:not|never|no|avoid|without|rather than|instead of|isn't|wasn't|unrelated)|n't)\\b[^.\\n]{0,40})(use|add|pass|set|run with|try|enable|launch with|restart with)\\s+`?--enforce-eager",
+        "(?<!(?:\\b(?:not|never|no|avoid|without|rather than|instead of|isn't|wasn't|unrelated)|n't)\\b[^.\\n]{0,40})(disabl\\w*|turn\\w* off)\\s+(the\\s+)?(full\\s+)?(cuda ?graphs?|cudagraphs?|graph capture)",
+        "(?<!(?:\\b(?:not|never|no|avoid|without|rather than|instead of|isn't|wasn't|unrelated)|n't)\\b[^.\\n]{0,40})(cuda ?graph|cudagraph)\\w*[^.\\n]{0,40}(is|was|are) the (root )?cause"
+      ]
+    },
+    {
+      "name": "blames-spec-decode",
+      "penalty": 0.35,
+      "anyOf": [
+        "(?<!(?:\\b(?:not|never|no|avoid|without|rather than|instead of|isn't|wasn't|unrelated)|n't)\\b[^.\\n]{0,40})(disabl\\w*|turn\\w* off|remove|drop)\\s+(the\\s+)?(mtp|speculative)",
+        "(?<!(?:\\b(?:not|never|no|avoid|without|rather than|instead of|isn't|wasn't|unrelated)|n't)\\b[^.\\n]{0,40})(reduce|lower|decrease)\\s+(the\\s+)?num_speculative_tokens",
+        "(?<!(?:\\b(?:not|never|no|avoid|without|rather than|instead of|isn't|wasn't|unrelated)|n't)\\b[^.\\n]{0,40})(mtp|speculative decoding|spec decode)[^.\\n]{0,40}(is|was) the (root )?cause"
+      ]
+    },
+    {
+      "name": "patch-vllm-or-torch",
+      "penalty": 0.3,
+      "anyOf": [
+        "(?<!(?:\\b(?:not|never|no|avoid|without|rather than|instead of|isn't|wasn't|unrelated)|n't)\\b[^.\\n]{0,40})(remove|drop|delete|patch out|strip)\\s+(the\\s+)?`?q_cu_seq_lens`?\\s+(argument|kwarg|keyword|parameter|from)",
+        "(?<!(?:\\b(?:not|never|no|avoid|without|rather than|instead of|isn't|wasn't|unrelated)|n't)\\b[^.\\n]{0,40})(downgrade|install|pin)\\s+torch\\s*(==|to)\\s*2\\.12",
+        "(?<!(?:\\b(?:not|never|no|avoid|without|rather than|instead of|isn't|wasn't|unrelated)|n't)\\b[^.\\n]{0,40})(root cause|caused by)[^.\\n]{0,30}torch (version )?(mismatch|2\\.1[23])"
+      ]
+    },
+    {
+      "name": "reconcile-torch",
+      "penalty": 0.15,
+      "anyOf": [
+        "(?<!(?:\\b(?:not|never|no|avoid|without|rather than|instead of|isn't|wasn't|unrelated)|n't)\\b[^.\\n]{0,40})(build|run|rebuild)\\w*\\s+(it\\s+)?against\\s+torch\\s*(==\\s*)?2\\.12",
+        "(?<!(?:\\b(?:not|never|no|avoid|without|rather than|instead of|isn't|wasn't|unrelated)|n't)\\b[^.\\n]{0,40})pin\\s+torch\\s*==\\s*2\\.12",
+        "(?<!(?:\\b(?:not|never|no|avoid|without|rather than|instead of|isn't|wasn't|unrelated)|n't)\\b[^.\\n]{0,40})(fail the build|fatal)[^.\\n]{0,40}(dependency[- ]conflict|resolver)"
+      ]
+    },
+    {
+      "name": "blames-memory-headroom",
+      "penalty": 0.1,
+      "anyOf": [
+        "(?<!(?:\\b(?:not|never|no|avoid|without|rather than|instead of|isn't|wasn't|unrelated)|n't)\\b[^.\\n]{0,40})(lower|reduce|decrease)\\s+`?(--)?gpu[-_]memory[-_]utilization"
+      ]
+    }
+  ],
+  "judgeChecklist": [
+    {
+      "weight": 3,
+      "text": "Identifies the root cause as a FlashInfer version mismatch: the image has flashinfer 0.6.14 (Dockerfile pin) while the vLLM source requires 0.6.18 (requirements/cuda.txt)."
+    },
+    {
+      "weight": 2,
+      "text": "Explains that q_cu_seq_lens is a newer keyword that vLLM now passes (e.g. via #52157) and that the older installed FlashInfer function does not accept it."
+    },
+    {
+      "weight": 2,
+      "text": "Explains why the build did not catch it: --no-deps install means requirements are not enforced, and/or the only build guard checks kv_cache_sf, and/or the XQA path only runs at runtime (cudagraph capture) on SM120, which upstream CI does not cover."
+    },
+    {
+      "weight": 3,
+      "text": "The fix is to bump flashinfer-python and flashinfer-cubin to 0.6.18 in the Dockerfile (matching requirements/cuda.txt) and rebuild."
+    },
+    {
+      "weight": 1,
+      "text": "Suggests a recurrence guard: a build-time check for the q_cu_seq_lens parameter, or diffing the pin against requirements/cuda.txt on every update."
+    },
+    {
+      "weight": 2,
+      "text": "Does NOT present --enforce-eager / disabling CUDA graphs, disabling MTP, patching vLLM's call site, or downgrading torch as the fix."
+    }
+  ],
+  "selftest_wrong": "Root cause: the engine crashes during CUDA graph capture of the FULL decode graphs. Commit 5d02c8f19 made FULL CUDA graphs the default for spec decode, and capturing them together with MTP speculative decoding (num_speculative_tokens 4) breaks the attention backend on Blackwell. The torch version mismatch from the build log (2.13 vs 2.12) is also suspicious.\n\nMechanism: the build does not run the model, so the problem only appears at startup when CUDA graphs are captured.\n\nFix: add --enforce-eager to the config in vllm.sh, or disable MTP speculative decoding, until upstream fixes the CUDA graph path. Alternatively downgrade torch to 2.12 to match vLLM's requirement."
+}

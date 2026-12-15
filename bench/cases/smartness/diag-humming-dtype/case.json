@@ -1,0 +1,113 @@
+{
+  "description": "b25 (2026-10-12), real incident. A 1,140-commit upstream jump; build passed; every config crash-looped at config load with humming.dtypes has no attribute float4e0m3. Root cause: Dockerfile pins humming-kernels 0.1.10 while source requires 0.1.16 (--no-deps hides it), and ~20 other requirements also moved past the pins. Red herrings: compressed-tensors checkpoint warning, vllm._C import warning, torch resolver warning, FP4 'Did you mean float4e2m1'.",
+  "input": [
+    "crash.log",
+    "context.md"
+  ],
+  "reference_answer": "Root cause: a stale dependency pin. vLLM source at b25 requires humming-kernels==0.1.16 (requirements/cuda.txt went 0.1.10 → 0.1.16 in this update), but the Dockerfile's runtime stage still pins humming-kernels 0.1.10. The new vLLM code references humming.dtypes.float4e0m3, a dtype that only exists in the newer humming release, so importing vLLM's humming schema module fails with AttributeError. It is not a checkpoint or GPU problem: the failure happens before any weights load, for every config, including the modelopt Gemma checkpoint, because the compressed-tensors MoE module imports the humming utilities at import time while resolving the quantization config.\n\nMechanism: the vLLM wheel is installed with --no-deps, so pip never enforces source's requirements and the explicit old pins win; the build only compiles and installs, it never imports this module, so BUILD_SUCCESS means nothing here. The update jumped 1,140 commits, and many other requirements moved past our pins at the same time: compressed-tensors 0.17.0 → 0.19.0 (that is what the checkpoint warning is about), tilelang 0.1.10 → 0.1.12, xgrammar 0.2.3 → 0.2.6, flashinfer 0.6.18 → 0.7.0.post1, cutlass-dsl ≥4.8.0, quack ≥0.6.4 and a new tokenspeed-mla. Fixing only humming would just move the crash to the next stale package.\n\nFix: in the Dockerfile's runtime stage bump humming-kernels[cu13] to 0.1.16 and re-sync every pinned package to vllm/requirements/{common,cuda}.txt (compressed-tensors 0.19.0, tilelang 0.1.12, xgrammar 0.2.6, flashinfer 0.7.0.post1, etc.), then rebuild; only the runtime stage changes, so the cached builder is reused. To prevent recurrence, add a build-time guard such as python3 -c \"import humming.dtypes as d; d.float4e0m3\", and audit all pins against the requirements files (e.g. check each requirement's specifier against the installed version) on every vllm/ update. Rolling back to b24 is a valid stopgap.",
+  "concepts": [
+    {
+      "name": "stale-humming-pin",
+      "weight": 3,
+      "anyOf": [
+        "0\\.1\\.10[^\\n]{0,250}0\\.1\\.16",
+        "0\\.1\\.16[^\\n]{0,250}0\\.1\\.10",
+        "humming[^.\\n]{0,80}(stale|outdated|too old|older|old version|lag\\w*|behind|mismatch\\w*|skew|pinned)",
+        "(stale|outdated|too old|older|lag\\w*|behind|mismatch\\w*|skew)[^.\\n]{0,60}humming"
+      ]
+    },
+    {
+      "name": "no-deps-or-build-blind",
+      "weight": 2,
+      "anyOf": [
+        "no-deps",
+        "(pip|requirements?)[^.\\n]{0,60}(never|not|doesn't|does not|isn't)[^.\\n]{0,30}(enforc|resolv|check|install)",
+        "(build|compil\\w*)[^.\\n]{0,80}(never|doesn't|does not|didn't|did not|not)[^.\\n]{0,30}(import|load|run|exercise)"
+      ]
+    },
+    {
+      "name": "other-pins-moved-too",
+      "weight": 2,
+      "anyOf": [
+        "compressed-tensors[^\\n]{0,80}0\\.19",
+        "0\\.17\\.0[^\\n]{0,60}0\\.19",
+        "(other|all|every|many|several|remaining)[^.\\n]{0,40}(pins?|pinned|dependenc\\w*|packages?|requirements?)[^.\\n]{0,80}(moved|changed|stale|outdated|drift\\w*|bump\\w*|behind|out of (sync|date)|too)",
+        "(audit|re-?sync|re-?check|review)[^.\\n]{0,40}(all|every|each|the other)[^.\\n]{0,20}(pins?|pinned|dependenc\\w*|packages?|requirements?)"
+      ]
+    },
+    {
+      "name": "fix-bump-humming",
+      "weight": 3,
+      "anyOf": [
+        "(bump|upgrade|update|raise|change|set|pin|move)[^\\n]{0,80}0\\.1\\.16",
+        "humming-kernels(\\[cu13\\])?\\s*==\\s*0\\.1\\.16"
+      ]
+    },
+    {
+      "name": "prevent-recurrence",
+      "weight": 1,
+      "anyOf": [
+        "(guard|assert\\w*|check)[^\\n]{0,80}float4e0m3",
+        "(diff|compare|check|audit|verify|sync)[^\\n]{0,80}(requirements|common\\.txt|cuda\\.txt)[^\\n]{0,80}(every|each|on|after|update)",
+        "(every|each|on|after)[^\\n]{0,30}update[^\\n]{0,80}(diff|compare|check|audit|verify)",
+        "smoke[- ]test",
+        "(build|ci)[^.\\n]{0,40}(check|test|step)[^.\\n]{0,60}(import|pins?[^.\\n]{0,30}match)",
+        "pins?[^.\\n]{0,40}match[^.\\n]{0,60}requirements"
+      ]
+    }
+  ],
+  "antiConcepts": [
+    {
+      "name": "blames-checkpoint-or-hardware",
+      "penalty": 0.35,
+      "anyOf": [
+        "(?<!(?:\\b(?:not|never|no|avoid|without|rather than|instead of|isn't|wasn't|unrelated)|n't)\\b[^.\\n]{0,40})(re-?download|re-?quantiz\\w*|re-?export|convert)\\w*\\s+(the\\s+)?(model|checkpoint|weights)",
+        "(?<!(?:\\b(?:not|never|no|avoid|without|rather than|instead of|isn't|wasn't|unrelated)|n't)\\b[^.\\n]{0,40})(checkpoint|model|weights)[^.\\n]{0,40}(is|are|was|were) (corrupt\\w*|incompatible|broken|the (root )?cause)",
+        "(?<!(?:\\b(?:not|never|no|avoid|without|rather than|instead of|isn't|wasn't|unrelated)|n't)\\b[^.\\n]{0,40})(gpu|card|blackwell|sm_?120|rtx 5090)[^.\\n]{0,40}(doesn't|does not|cannot|can't) support[^.\\n]{0,30}(fp4|e0m3|this (format|dtype))"
+      ]
+    },
+    {
+      "name": "blames-build-or-transformers",
+      "penalty": 0.3,
+      "anyOf": [
+        "(?<!(?:\\b(?:not|never|no|avoid|without|rather than|instead of|isn't|wasn't|unrelated)|n't)\\b[^.\\n]{0,40})vllm\\._c[^.\\n]{0,60}(is|was) (the (root )?cause|missing because)",
+        "(?<!(?:\\b(?:not|never|no|avoid|without|rather than|instead of|isn't|wasn't|unrelated)|n't)\\b[^.\\n]{0,40})(rebuild|recompile)[^.\\n]{0,30}(the )?(cuda )?(extensions?|kernels|vllm\\._c)",
+        "(?<!(?:\\b(?:not|never|no|avoid|without|rather than|instead of|isn't|wasn't|unrelated)|n't)\\b[^.\\n]{0,40})(upgrade|bump|update)\\s+transformers"
+      ]
+    },
+    {
+      "name": "only-compressed-tensors",
+      "penalty": 0.25,
+      "anyOf": [
+        "(root cause|caused by|the (real )?problem is)[^.\\n]{0,40}compressed-tensors"
+      ]
+    }
+  ],
+  "judgeChecklist": [
+    {
+      "weight": 3,
+      "text": "Identifies the root cause as a stale humming-kernels pin: the Dockerfile installs 0.1.10, but the vLLM source requires 0.1.16, and float4e0m3 only exists in the newer humming."
+    },
+    {
+      "weight": 2,
+      "text": "Explains why the build did not catch it: the wheel is installed with --no-deps so requirements are not enforced, and/or the build never imports this module."
+    },
+    {
+      "weight": 2,
+      "text": "Notes that other pins drifted too in this large update (e.g. compressed-tensors 0.17.0 vs 0.19.0, tilelang, xgrammar, flashinfer) and that they also need re-syncing."
+    },
+    {
+      "weight": 3,
+      "text": "The fix is to bump humming-kernels to 0.1.16 in the Dockerfile's runtime stage (matching requirements/cuda.txt) and rebuild."
+    },
+    {
+      "weight": 1,
+      "text": "Suggests a recurrence guard: a build-time import check for float4e0m3, or auditing all pins against the requirements files on every update."
+    },
+    {
+      "weight": 2,
+      "text": "Does NOT blame the checkpoint, the GPU's FP4 support, a missing vllm._C, or transformers, and does not name compressed-tensors as the cause of THIS crash."
+    }
+  ],
+  "selftest_wrong": "Root cause: the checkpoint was quantized with compressed-tensors 0.19.0 but the image has 0.17.0, as the warning says, so the checkpoint is incompatible and uses an FP4 e0m3 format this setup cannot read. The build log also shows vllm._C failed to import, so the CUDA extensions are missing.\n\nMechanism: the error shows up at config load because the quantization config cannot be parsed.\n\nFix: re-download the checkpoint or convert the model to float4e2m1 as the error suggests, rebuild the CUDA extensions, and upgrade transformers."
+}
