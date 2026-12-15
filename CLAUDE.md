@@ -44,7 +44,8 @@ We build vLLM **from current upstream source** on top of NVIDIA's `nvcr.io/nvidi
 | `build.number` | Persisted monotonic build counter; `build.sh` increments it (on success only) and tags the image `vllm-custom:b<N>` |
 | `build.history` | Append-only log of successful builds: build number, date/time, and vLLM version. Distinct from `build.log` (full build output) |
 | `bench-inference.ts` | Inference benchmark against a **running** server (TTFT, decode tok/s, MTP acceptance). Node-native TS, no deps. Appends each run to `bench-results/bench.jsonl`; `--report` prints the saved history as a table |
-| `bench-results/` | Gitignored benchmark history (JSONL, one record per run). Read it with `bench-inference.ts --report` |
+| `bench/` | Benchmark framework (`bench/run.ts`): throughput (prefill/decode per prompt×output size), smartness (diff → why + commit message), agent (time per task via `pi`). Writes `bench-results/suite.jsonl`. See "Benchmarks" below |
+| `bench-results/` | Gitignored benchmark history: `bench.jsonl` (bench-inference.ts) and `suite.jsonl` (bench/). One record per run |
 
 ## Dockerfile strategy (2 stages, base `26.11-py3`)
 
@@ -120,6 +121,15 @@ Two traps for a future image bump:
 vLLM refuses to start when free memory at its init snapshot is below `util × total`. On b28 every 0.98x config crash-looped on this check (free 27.83 of 31.38 GiB). There were two causes, both landing between b27 and b28:
 - **torch 2.15 eager NCCL (~3 GiB, fixed in the image).** The default `nccl` backend is now `ProcessGroupNCCL2` (torchcomms), which creates the communicator at `new_group()`. vLLM builds ~7 groups even at world_size=1, and NCCL 2.32 spends ~384 MiB on each (64 channels × 3 tiny allocs × 2 MiB granule). The Dockerfile sets `ENV TORCH_DIST_USE_NCCL2=0`, which restores the legacy lazy backend at 0 bytes. NCCL_* knobs only trim the cost. The Dockerfile greps that torch still honors the variable.
 - **vLLM #61044 (~0.19 GiB, absorbed in vllm.sh).** cuBLAS handles are now created *before* the snapshot, which moves them out of the budget into the baseline. Every 0.982 config became 0.976 (4f: 0.983 → 0.977), the same physical footprint. With all vLLM containers stopped, b29 reaches the check with 30.67 GiB free, so ~0.977 is the bootable maximum. Diagnose any future regression of this kind by wrapping `gpu_worker.init_device`'s callees with a `sitecustomize` that logs `torch.cuda.mem_get_info()`.
+
+## Benchmarks (`bench/`)
+
+`bench-inference.ts` stays as the quick decode check. It is frozen so its `bench.jsonl` history stays comparable. `bench/run.ts` is the extensible framework; run it with `--help` for usage and `--report` for history. It runs against whatever `vllm.sh` config is up. Each suite's `suites/*.ts` header doc explains the method.
+- **Extending:** a new smartness case is a dir under `bench/cases/smartness/` (`diff.patch` + `case.json`) and needs no code. A new agent task is `bench/cases/agent/<id>/task.ts` (`setup` / `validate` / `solve`). A new suite is a file in `bench/suites/` plus registration in `run.ts`. Run `bench/run.ts --selftest` after any change to cases: every task must fail untouched and pass on its own `solve()`.
+- **Self-judge (`--judge`):** only one ~30B model fits, so the model under test grades itself against `case.json`'s explicit reference + `judgeChecklist`. A "met" verdict counts only if its quoted evidence is actually in the answer. It is stored next to the regex rubric score, never replacing it.
+- **Agent suite** needs the model in `~/.pi/agent/models.json` (`sync_agent_models` does this) and is skipped for diffusion configs, because pi sends a temperature. `ok` = outcome checks; `processOk` = tool-use checks. These are separate because a model can get the right result the wrong way (Inkling 2 Mini edits with `sed -i` even though pi offers `edit`).
+- **Noise:** individual prefill reps occasionally run ~5× slow server-side while no other traffic is present (b29). Keep `--reps` ≥ 3 for throughput (the default) and trust the medians. Other clients on :8000 (OpenClaw, omi) contaminate a request's server-side delta; those reps record `srvClean=0` and the server-side metrics go null.
+- The current smartness case (`utc-token-expiry`) is an artificial placeholder and too easy: Inkling 2 Mini scores 1.00 on the rubric. Replace it or add harder cases.
 
 ## Building
 

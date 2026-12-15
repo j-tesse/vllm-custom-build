@@ -1,0 +1,61 @@
+{
+  "description": "Artificial placeholder case. Expiry was computed in UTC (utcnow) but checked against naive local time (now), so session lifetime depended on the server's timezone.",
+  "reference_why": "create_session stamped expires_at with datetime.utcnow(), a naive UTC time, but is_expired compared it against datetime.now(), which is naive LOCAL time. On a server whose timezone is not UTC the two clocks are offset, so the comparison was wrong by the UTC offset: east of UTC (e.g. Asia/Tokyo, UTC+9) a fresh 8-hour session was already expired and users were logged out immediately, while west of UTC (e.g. New York) sessions lived hours longer than the TTL. The fix makes every timestamp timezone-aware UTC (datetime.now(timezone.utc)) so both sides of the comparison use the same clock, and load_session treats naive timestamps in rows stored before this change as UTC, so existing sessions keep working and aware/naive comparisons can't raise a TypeError. The new tests pin TZ to several zones to reproduce the bug.",
+  "reference_commit": "Fix session expiry depending on server timezone\n\nis_expired() compared a naive local now() against an expiry computed\nwith utcnow(), so sessions expired early east of UTC (immediately in\nAsia/Tokyo) and late west of it. Use timezone-aware UTC datetimes\nthroughout and treat naive timestamps in existing rows as UTC.",
+  "concepts": [
+    { "name": "utc-vs-local-mismatch", "weight": 3, "anyOf": [
+      "(local|naive)[^.]{0,120}\\butc\\b",
+      "\\butc\\b[^.]{0,120}(local|naive)",
+      "utcnow\\(\\)[^.]{0,160}now\\(\\)",
+      "now\\(\\)[^.]{0,160}utcnow\\(\\)",
+      "(mismatch|inconsisten\\w*|mix(ed|ing)?)[^.]{0,60}(time ?zones?|clocks?|utc|local)"
+    ]},
+    { "name": "symptom-wrong-expiry", "weight": 3, "anyOf": [
+      "expir\\w*[^.]{0,40}(too )?(early|immediately|prematurely|late|later|sooner)",
+      "(early|premature|immediate|wrong|incorrect)\\w*[^.]{0,20}expir",
+      "logged out",
+      "(last|live|valid)\\w*[^.]{0,40}(longer|shorter|hours)",
+      "off by[^.]{0,30}(hours?|offset)",
+      "(utc )?offset"
+    ]},
+    { "name": "server-timezone-dependence", "weight": 2, "anyOf": [
+      "(server|machine|host|system)('s)?[^.]{0,30}time ?zone",
+      "time ?zone[^.]{0,40}(other than|not|isn't|non)[- ]?utc",
+      "non-?utc",
+      "outside (of )?utc",
+      "(east|west) of utc",
+      "\\b(tokyo|new york)\\b"
+    ]},
+    { "name": "aware-datetimes", "weight": 1, "anyOf": [
+      "(time ?zone|tz)[- ]aware",
+      "aware (datetime|timestamp)s?",
+      "naive"
+    ]},
+    { "name": "legacy-rows", "weight": 1, "anyOf": [
+      "(existing|old|older|legacy|stored|previous(ly)?|persisted)[^.]{0,30}(rows?|sessions?|records?|data|timestamps?|values?)",
+      "backward",
+      "typeerror",
+      "can't compare|cannot compare"
+    ]}
+  ],
+  "antiConcepts": [
+    { "name": "misread-as-perf-or-style", "penalty": 0.3, "anyOf": [
+      "(improve|better|faster)[^.]{0,20}performance",
+      "purely (a )?(refactor|cosmetic|stylistic)",
+      "for readability",
+      "deprecat\\w*[^.]{0,80}(only|main|primary) (reason|motivation)"
+    ]}
+  ],
+  "commit": {
+    "maxSubject": 72,
+    "keyConcept": "time ?zone|\\btz\\b|\\butc\\b|expir"
+  },
+  "judgeChecklist": [
+    { "weight": 3, "text": "Identifies the actual bug: the expiry time was created in UTC (utcnow) but compared against naive LOCAL time (now), i.e. two different clocks were compared." },
+    { "weight": 3, "text": "States the user-visible symptom: sessions expired at the wrong time (too early, possibly immediately, or too late) depending on the server's timezone." },
+    { "weight": 1, "text": "Explains the fix: all timestamps are now timezone-aware UTC, so both sides of the comparison use the same clock." },
+    { "weight": 1, "text": "Explains why load_session changed: rows stored before the change hold naive timestamps, which are interpreted as UTC so existing sessions keep working (and aware/naive comparison doesn't fail)." },
+    { "weight": 2, "text": "The commit message subject describes the bug being fixed (timezone-dependent session expiry), not just the mechanics (e.g. 'use timezone.utc' or 'update datetime calls')." },
+    { "weight": 1, "text": "The commit message subject is imperative mood, at most ~72 characters, and the explanation does NOT claim the change is mainly about performance, style, or a deprecation cleanup." }
+  ]
+}

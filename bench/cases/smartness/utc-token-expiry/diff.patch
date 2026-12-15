@@ -1,0 +1,64 @@
+diff --git a/auth/session.py b/auth/session.py
+index 3f2a1c9..8b7e4d2 100644
+--- a/auth/session.py
++++ b/auth/session.py
+@@ -1,6 +1,6 @@
+ import secrets
+ from dataclasses import dataclass
+-from datetime import datetime, timedelta
++from datetime import datetime, timedelta, timezone
+
+ SESSION_TTL = timedelta(hours=8)
+
+@@ -14,17 +14,20 @@ class Session:
+
+ def create_session(user_id: str) -> Session:
+     token = secrets.token_urlsafe(32)
+-    expires_at = datetime.utcnow() + SESSION_TTL
++    expires_at = datetime.now(timezone.utc) + SESSION_TTL
+     return Session(token=token, user_id=user_id, expires_at=expires_at)
+
+
+ def is_expired(session: Session) -> bool:
+-    return datetime.now() >= session.expires_at
++    return datetime.now(timezone.utc) >= session.expires_at
+
+
+ def load_session(row: dict) -> Session:
+     expires_at = datetime.fromisoformat(row["expires_at"])
++    if expires_at.tzinfo is None:
++        expires_at = expires_at.replace(tzinfo=timezone.utc)
+     return Session(token=row["token"], user_id=row["user_id"], expires_at=expires_at)
+
+
+diff --git a/tests/test_session.py b/tests/test_session.py
+index 51c0e7a..a94d1f3 100644
+--- a/tests/test_session.py
++++ b/tests/test_session.py
+@@ -1,4 +1,7 @@
+-from auth.session import create_session, is_expired
++import time
++
++import pytest
++from auth.session import create_session, is_expired, load_session
+
+
+ def test_new_session_has_token():
+@@ -9,3 +12,17 @@ def test_new_session_has_token():
+ def test_new_session_not_expired():
+     session = create_session("u1")
+     assert not is_expired(session)
++
++
++@pytest.mark.parametrize("tz", ["UTC", "America/New_York", "Asia/Tokyo"])
++def test_new_session_not_expired_across_tz(monkeypatch, tz):
++    monkeypatch.setenv("TZ", tz)
++    time.tzset()
++    session = create_session("u1")
++    assert not is_expired(session)
++
++
++def test_load_session_from_old_row():
++    row = {"token": "t", "user_id": "u1", "expires_at": "2099-01-01T00:00:00"}
++    session = load_session(row)
++    assert not is_expired(session)

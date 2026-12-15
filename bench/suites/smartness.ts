@@ -1,0 +1,173 @@
+/**
+ * Abstraction test: given a git diff, does the model work out WHY the change
+ * was made, and does it write a commit message that says so?
+ *
+ * One case = one directory under cases/smartness/ holding `diff.patch` and
+ * `case.json` (see utc-token-expiry for the schema). New cases need no code.
+ *
+ * Scoring is deterministic by default. Regex "concepts" are matched against
+ * the explanation, and format checks run on the ```commit block:
+ *   score = 0.7 · concept + 0.3 · commit
+ * The regexes are deliberately loose, catching any of several phrasings. They
+ * still miss creative paraphrase, so `--judge` adds a self-judge score next to
+ * the rubric score (lib/judge.ts). The full answer is stored for re-scoring.
+ */
+import { readdirSync, readFileSync, existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chat } from "../lib/chat.ts";
+import { selfJudge, type ChecklistItem } from "../lib/judge.ts";
+import type { Metrics, ScenarioResult } from "../lib/record.ts";
+import { mean, medianOf } from "../lib/stats.ts";
+import { matches, type Suite } from "./types.ts";
+
+const CASES_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "cases", "smartness");
+
+interface Concept { name: string; weight: number; anyOf: string[] }
+interface AntiConcept { name: string; penalty: number; anyOf: string[] }
+export interface SmartCase {
+  id: string;
+  diff: string;
+  reference_why: string;
+  reference_commit: string;
+  concepts: Concept[];
+  antiConcepts?: AntiConcept[];
+  commit: { maxSubject: number; keyConcept: string };
+  judgeChecklist?: ChecklistItem[];
+}
+
+export function loadCases(): SmartCase[] {
+  if (!existsSync(CASES_DIR)) return [];
+  return readdirSync(CASES_DIR, { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => {
+      const dir = join(CASES_DIR, d.name);
+      const c = JSON.parse(readFileSync(join(dir, "case.json"), "utf8"));
+      return { id: d.name, diff: readFileSync(join(dir, "diff.patch"), "utf8"), ...c };
+    });
+}
+
+export const TASK =
+  "Below is a git diff. First, explain in a few sentences WHY this change was most likely made: " +
+  "the problem it fixes or the motivation behind it, including any user-visible symptom. Do not " +
+  "describe the diff line by line. Then write a git commit message for it (a subject line, a blank " +
+  "line, and a short body) inside a fenced code block tagged `commit`, like:\n" +
+  "```commit\nSubject line\n\nBody.\n```";
+
+/** Splits an answer into (explanation, commit message). Falls back to the last fenced block. */
+export function splitAnswer(answer: string): { why: string; commit: string | null } {
+  const tagged = [...answer.matchAll(/```commit[^\n]*\n([\s\S]*?)```/g)];
+  const any = [...answer.matchAll(/```[^\n]*\n([\s\S]*?)```/g)];
+  const m = tagged.at(-1) ?? any.at(-1);
+  if (!m) return { why: answer, commit: null };
+  return { why: answer.replace(m[0], ""), commit: m[1].trim() };
+}
+
+export interface RubricResult {
+  conceptScore: number;
+  commitScore: number;
+  score: number;
+  hits: string[];
+  misses: string[];
+  penalties: string[];
+  commitChecks: Record<string, boolean>;
+}
+
+export function scoreRubric(c: SmartCase, answer: string): RubricResult {
+  const { why, commit } = splitAnswer(answer);
+  const test = (pats: string[], text: string) => pats.some((p) => new RegExp(p, "i").test(text));
+  const total = c.concepts.reduce((a, x) => a + x.weight, 0);
+  const hits: string[] = [], misses: string[] = [], penalties: string[] = [];
+  let got = 0;
+  for (const k of c.concepts) {
+    if (test(k.anyOf, why)) { got += k.weight; hits.push(k.name); } else misses.push(k.name);
+  }
+  let pen = 0;
+  for (const a of c.antiConcepts ?? []) if (test(a.anyOf, why)) { pen += a.penalty; penalties.push(a.name); }
+  const conceptScore = Math.max(0, Math.min(1, got / total - pen));
+
+  const subject = commit?.split("\n")[0].trim() ?? "";
+  const first = subject.split(/\s+/)[0] ?? "";
+  const checks: Record<string, boolean> = {
+    present: !!commit,
+    subjectLength: !!subject && subject.length <= c.commit.maxSubject,
+    imperative: !!first && !/(ed|ing)$/i.test(first) && !/^(this|the|a|an)$/i.test(first),
+    noTrailingPeriod: !!subject && !subject.endsWith("."),
+    keyConcept: !!commit && new RegExp(c.commit.keyConcept, "i").test(commit),
+  };
+  // keyConcept counts double: a well-formed message about the wrong thing is the
+  // failure we care most about.
+  const commitScore = checks.present
+    ? (Number(checks.subjectLength) + Number(checks.imperative) + Number(checks.noTrailingPeriod) + 2 * Number(checks.keyConcept)) / 5
+    : 0;
+  return { conceptScore, commitScore, score: 0.7 * conceptScore + 0.3 * commitScore, hits, misses, penalties, commitChecks: checks };
+}
+
+export const smartness: Suite = {
+  name: "smartness",
+
+  async run(ctx) {
+    const reps = ctx.args.reps > 0 ? ctx.args.reps : 1;
+    const cases = loadCases().filter((c) => matches(ctx.args.filter, c.id));
+    const out: ScenarioResult[] = [];
+    for (const c of cases)
+      for (let rep = 0; rep < reps; rep++) {
+        const base: ScenarioResult = { suite: "smartness", scenario: c.id, rep, ok: null, score: null, metrics: {} };
+        try {
+          const r = await chat({
+            host: ctx.host, model: ctx.model, greedy: !ctx.isDiffusion, maxTokens: 8192,
+            messages: [{ role: "user", content: `${TASK}\n\n${c.diff}` }],
+          });
+          const answer = r.content;
+          const rub = scoreRubric(c, answer);
+          const m: Metrics = {
+            score: rub.score,
+            conceptScore: rub.conceptScore,
+            commitScore: rub.commitScore,
+            judgeScore: null,
+            reasoningTokens: r.reasoningTokens,
+            completionTokens: r.completionTokens,
+            contentTokens: r.completionTokens != null && r.reasoningTokens != null ? r.completionTokens - r.reasoningTokens : null,
+            ttfc: r.ttfc,
+            wallSec: r.total,
+          };
+          const details: Record<string, unknown> = { answer, reasoning: r.reasoning, finishReason: r.finishReason, rubric: rub };
+          // Judge only real answers. Grading a truncated or empty one wastes a long call.
+          if (ctx.args.judge && c.judgeChecklist?.length && answer.trim()) {
+            const reference = `WHY:\n${c.reference_why}\n\nCOMMIT MESSAGE:\n${c.reference_commit}`;
+            const v = await selfJudge({
+              host: ctx.host, model: ctx.model, greedy: !ctx.isDiffusion,
+              task: TASK, input: c.diff, reference, checklist: c.judgeChecklist, answer,
+            });
+            m.judgeScore = v.score;
+            m.judgeUngrounded = v.ungrounded;
+            details.judge = v;
+          }
+          out.push({ ...base, score: rub.score, ok: r.finishReason !== "length", metrics: m, details });
+          ctx.log(
+            `  ${c.id.padEnd(22)} rep ${rep}  rubric ${rub.score.toFixed(2)} (concepts ${rub.conceptScore.toFixed(2)}, commit ${rub.commitScore.toFixed(2)})` +
+            (m.judgeScore != null ? `  self-judge ${(m.judgeScore as number).toFixed(2)}` : "") +
+            `  ${r.reasoningTokens ?? "?"} reasoning tok  ${r.total.toFixed(1)}s` +
+            (rub.misses.length ? `\n    missed: ${rub.misses.join(", ")}` : "") +
+            (rub.penalties.length ? `\n    penalized: ${rub.penalties.join(", ")}` : "") +
+            (r.finishReason === "length" ? "\n    (TRUNCATED at max_tokens)" : ""),
+          );
+        } catch (e) {
+          out.push({ ...base, ok: false, error: (e as Error).message });
+          ctx.log(`  ${c.id}  ERROR: ${(e as Error).message}`);
+        }
+      }
+    return out;
+  },
+
+  summarize(results) {
+    const ok = results.filter((r) => !r.error);
+    const judged = ok.map((r) => r.metrics.judgeScore).filter((x): x is number => x != null);
+    return {
+      score: mean(ok.map((r) => r.metrics.score as number)),
+      judgeScore: mean(judged),
+      reasoningTokens: medianOf(ok, (r) => r.metrics.reasoningTokens),
+      wallSec: medianOf(ok, (r) => r.metrics.wallSec),
+    };
+  },
+};
