@@ -44,6 +44,7 @@ We build vLLM **from current upstream source** on top of NVIDIA's `nvcr.io/nvidi
 | `build.number` | Persisted monotonic build counter; `build.sh` increments it (on success only) and tags the image `vllm-custom:b<N>` |
 | `build.history` | Append-only log of successful builds: build number, date/time, and vLLM version. Distinct from `build.log` (full build output) |
 | `bench-inference.ts` | Inference benchmark against a **running** server (TTFT, decode tok/s, MTP acceptance). Node-native TS, no deps. Appends each run to `bench-results/bench.jsonl`; `--report` prints the saved history as a table |
+| `bench.sh` | Full benchmark pass: selftest, then each `bench/` suite in sequence with its per-suite options (`--judge`, review at `--thinking low`), then `--report` for the served model. Options: `--tag`, `--quick`, `--only`, `-- <run.ts args>` |
 | `bench/` | Benchmark framework (`bench/run.ts`): throughput (prefill/decode per prompt×output size), smartness (diff → why + commit message), review (find planted bugs in a diff, F1), agent (time per task via `pi`). Writes `bench-results/suite.jsonl`. See "Benchmarks" below |
 | `bench-results/` | Gitignored benchmark history: `bench.jsonl` (bench-inference.ts) and `suite.jsonl` (bench/). One record per run |
 

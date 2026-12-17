@@ -126,7 +126,7 @@ const REPORTS: Record<string, (runs: RunRecord[]) => void> = {
 export function report(suites: string[], model: string | null): void {
   const records = loadRecords().filter((r) => !model || r.model.includes(model));
   if (!records.length) {
-    console.log(`No saved results in ${RESULTS_FILE}`);
+    console.log(`No saved results${model ? ` for model matching "${model}"` : ""} in ${RESULTS_FILE}`);
     return;
   }
   console.log(`${records.length} run(s) from ${RESULTS_FILE}`);
