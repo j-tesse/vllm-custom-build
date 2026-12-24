@@ -1,0 +1,608 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Model benchmarks</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface: #ffffff; --surface-2: #f6f6f4; --border: #e4e4e0; --grid: #ececea;
+    --text: #191919; --text-2: #666666; --text-3: #8a8a8a;
+    --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647;
+    --muted: #c9c9c4;
+    --good: #0aac23; --bad: #dc3c3d; --warn: #b77800;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark;
+      --surface: #191919; --surface-2: #222221; --border: #333331; --grid: #2a2a29;
+      --text: #efefef; --text-2: #9c9c9c; --text-3: #7a7a7a;
+      --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
+      --muted: #4a4a48; --warn: #fbb315;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--surface); color: var(--text); }
+  main { max-width: 1200px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 2px; }
+  .sub { color: var(--text-2); font-size: 13px; margin: 0 0 12px; }
+  .take { color: var(--text-2); font-size: 13px; margin: 8px 0 0; line-height: 1.45; }
+  code { font-size: 12px; background: var(--surface-2); padding: 1px 4px; border-radius: 4px; }
+  .picker { display: grid; grid-template-columns: 1fr; gap: 10px; margin: 12px 0 0; }
+  @media (min-width: 600px) { .picker { grid-template-columns: 1fr 1fr; } }
+  .picker label { display: block; min-width: 0; font-size: 12px; color: var(--text-2); }
+  .picker .cap { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+  .picker select { width: 100%; min-width: 0; font: inherit; font-size: 14px; color: var(--text); background: var(--surface-2);
+                   border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px; text-overflow: ellipsis; }
+  .picker select:focus-visible { outline: 2px solid var(--s1); outline-offset: 1px; }
+  .picker .det { display: block; margin-top: 4px; overflow-wrap: anywhere; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin: 14px 0 18px; }
+  .tile { background: var(--surface-2); border-radius: 10px; padding: 12px; min-width: 0; }
+  .tile .lbl { font-size: 12px; color: var(--text-2); }
+  .tile .val { font-size: 26px; font-weight: 600; margin: 2px 0; font-variant-numeric: tabular-nums; }
+  .tile .val small { font-size: 13px; font-weight: 400; color: var(--text-2); }
+  .tile .cmp { font-size: 12px; color: var(--text-2); line-height: 1.4; }
+  .up { color: var(--good); } .down { color: var(--bad); }
+  .grid { display: grid; grid-template-columns: 1fr; gap: 14px; }
+  @media (min-width: 900px) { .grid { grid-template-columns: 1fr 1fr; } .wide { grid-column: 1 / -1; } }
+  section { border: 1px solid var(--border); border-radius: 12px; padding: 14px; min-width: 0; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text-2); margin: 4px 0 8px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .sw { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex: none; }
+  svg { display: block; width: 100%; overflow: visible; }
+  svg text { fill: var(--text-2); font-size: 11px; }
+  svg .lab { fill: var(--text); font-size: 12px; }
+  svg .val { fill: var(--text); font-size: 11px; font-variant-numeric: tabular-nums; }
+  svg .na { fill: var(--text-3); font-size: 11px; font-style: italic; }
+  svg .gl { stroke: var(--grid); stroke-width: 1; }
+  svg .hit { fill: transparent; cursor: default; }
+  svg .hit:hover + .bar, svg g.row:hover .bar { opacity: .85; }
+  .tblwrap { overflow-x: auto; }
+  table { border-collapse: collapse; font-size: 12px; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+  th { color: var(--text-2); font-weight: 500; }
+  td.num, th.num { text-align: right; }
+  .ok { color: var(--good); } .ko { color: var(--bad); } .dim { color: var(--text-3); }
+  .cur { font-weight: 600; }
+  #tip { position: fixed; pointer-events: none; background: var(--text); color: var(--surface); font-size: 12px; line-height: 1.4;
+         padding: 6px 8px; border-radius: 6px; max-width: 280px; opacity: 0; transition: opacity .08s; z-index: 10; }
+  #tip b { font-weight: 600; }
+  .note { font-size: 12px; color: var(--warn); margin: 6px 0 0; }
+  .empty { color: var(--text-3); font-size: 13px; font-style: italic; padding: 8px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">Model benchmarks</h1>
+  <p class="sub" id="subtitle">Loading…</p>
+  <div class="picker">
+    <label><span class="cap"><i class="sw" style="background:var(--s2)"></i>Base benchmark</span><select id="sel-base"></select><span class="det" id="det-base"></span></label>
+    <label><span class="cap"><i class="sw" style="background:var(--s1)"></i>Comparison benchmark</span><select id="sel-cmp"></select><span class="det" id="det-cmp"></span></label>
+  </div>
+  <div class="tiles" id="tiles"></div>
+
+  <div class="grid">
+    <section class="wide">
+      <h2>Scorecard: how do the two benchmarks compare?</h2>
+      <p class="sub">Suite averages for the two selected benchmarks. Higher is better; "not run" means that benchmark didn't include the suite.</p>
+      <div class="legend" data-legend></div>
+      <div id="score"></div>
+      <p class="take" id="score-take"></p>
+    </section>
+
+    <section>
+      <h2>Smartness per case</h2>
+      <p class="sub">Regex rubric score (0–100%). ✂ means the answer hit max_tokens (usually a reasoning loop, not a wrong diagnosis).</p>
+      <div class="legend" data-legend></div>
+      <div id="smart"></div>
+      <p class="take" id="smart-take"></p>
+    </section>
+
+    <section>
+      <h2>Code review per case</h2>
+      <p class="sub">F1 for finding the planted bugs, at <code>--thinking low</code>. Hover a bar to see recall, precision and false positives.</p>
+      <div class="legend" data-legend></div>
+      <div id="review"></div>
+      <p class="take" id="review-take"></p>
+    </section>
+
+    <section class="wide">
+      <h2>Agent tasks</h2>
+      <p class="sub">✓/✗ outcome · process (correct tool use) · hidden tests passed · wall time. The hidden-* tasks check whether the root cause was fixed.</p>
+      <div class="tblwrap" id="agent"></div>
+      <p class="take" id="agent-take"></p>
+    </section>
+
+    <section>
+      <h2>Decode speed</h2>
+      <p class="sub">Median client-side decode tok/s per prompt×output size (p2k-o64 = 2k prompt, 64 output tokens). Quick checks use their own four prompts, so they only compare with other quick checks.</p>
+      <div class="legend" data-legend></div>
+      <div id="decode"></div>
+      <p class="take" id="decode-take"></p>
+    </section>
+
+    <section>
+      <h2>Prefill speed</h2>
+      <p class="sub">Median client-side prefill tok/s. Runs where the server saw far fewer prompt tokens than were sent are marked invalid instead of plotted.</p>
+      <div class="legend" data-legend></div>
+      <div id="prefill"></div>
+      <p class="take" id="prefill-take"></p>
+    </section>
+
+    <section class="wide">
+      <h2>Quick decode check: every model benchmarked so far</h2>
+      <p class="sub">From <code>bench-inference.ts</code> (<code>bench.jsonl</code>), which covers older models that predate <code>bench.sh</code>. Bar = median decode tok/s over all runs, tick = best run.</p>
+      <div id="quick"></div>
+      <p class="take" id="quick-take"></p>
+    </section>
+
+    <section class="wide">
+      <h2>All benchmarks</h2>
+      <p class="sub" id="log-sub"></p>
+      <div class="tblwrap" id="log" style="max-height:420px;overflow-y:auto"></div>
+    </section>
+  </div>
+</main>
+<div id="tip" role="tooltip"></div>
+
+<script>
+(function () {
+  var NS = "http://www.w3.org/2000/svg";
+  // BASE and CMP are benchmark ids (one run, not one model); PAIR = [BASE, CMP] is what every chart draws.
+  // BASE is null if only one benchmark exists.
+  // picked holds explicit user choices; null means "use the default".
+  var D, BASE, CMP, PAIR = [], byId = {}, colorOf = {}, picked = { base: null, cmp: null };
+
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]; }); }
+  function short(m) { return String(m || "?").replace(/^.*\//, ""); }
+  function modelOf(id) { return (byId[id] || {}).model; }
+  var MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  function stamp(ts) { ts = String(ts || ""); return ts.length < 16 ? "undated" : MON[+ts.slice(5, 7) - 1] + " " + +ts.slice(8, 10) + " " + ts.slice(11, 16); }
+  // Display name of a selected benchmark: the model, or the run time when both are the same model.
+  function name(id) { return BASE && modelOf(BASE) === modelOf(CMP) ? stamp(byId[id].ts) + " run" : short(modelOf(id)); }
+  function isNum(x) { return typeof x === "number" && isFinite(x); }
+  function pct(x) { return isNum(x) ? Math.round(x * 100) + "%" : "—"; }
+  function fmt(x, d) { if (!isNum(x)) return "—"; if (Math.abs(x) >= 1000) return Math.round(x).toLocaleString("en-US"); return x.toFixed(d == null ? (Math.abs(x) >= 100 ? 0 : 1) : d); }
+  function day(ts) { return ts ? String(ts).slice(0, 10) : "—"; }
+  function el(tag, attrs, parent, text) {
+    var e = document.createElementNS(NS, tag);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (text != null) e.textContent = text;
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+
+  // tooltip
+  var tip = $("tip");
+  function showTip(ev, html) {
+    tip.innerHTML = html; tip.style.opacity = 1;
+    var x = ev.clientX + 12, y = ev.clientY + 12, r = tip.getBoundingClientRect();
+    if (x + r.width > innerWidth - 8) x = ev.clientX - r.width - 12;
+    if (y + r.height > innerHeight - 8) y = ev.clientY - r.height - 12;
+    tip.style.left = Math.max(4, x) + "px"; tip.style.top = Math.max(4, y) + "px";
+  }
+  function hideTip() { tip.style.opacity = 0; }
+  function bindTip(node, html) {
+    node.addEventListener("mousemove", function (ev) { showTip(ev, html); });
+    node.addEventListener("mouseleave", hideTip);
+  }
+
+  function legends() {
+    var html = PAIR.map(function (m) {
+      return '<span><i class="sw" style="background:var(' + colorOf[m] + ')"></i>' + esc(name(m)) + (m === BASE ? " (base)" : "") + "</span>";
+    }).join("");
+    document.querySelectorAll("[data-legend]").forEach(function (n) { n.innerHTML = html; });
+  }
+
+  /* Grouped horizontal bars.
+     rows: [{label, cells: {model: {v, text?, na?, tip?}}}]
+     opts: {max, fmt, unit} */
+  function groupedBars(host, rows, opts) {
+    host.innerHTML = "";
+    if (!rows.length) { host.innerHTML = '<div class="empty">No data yet.</div>'; return; }
+    var models = PAIR, W = Math.max(280, host.clientWidth || 500);
+    var labW = Math.min(150, Math.round(W * 0.32)), valW = 78, barH = 12, gap = 3, rowGap = 14, axisH = 18;
+    var plotW = Math.max(60, W - labW - valW);
+    var groupH = models.length * barH + (models.length - 1) * gap;
+    var H = axisH + rows.length * (groupH + rowGap);
+    var max = opts.max || 0;
+    if (!max) rows.forEach(function (r) { models.forEach(function (m) { var c = r.cells[m]; if (c && isNum(c.v)) max = Math.max(max, c.v); }); });
+    max = max || 1;
+    var svg = el("svg", { viewBox: "0 0 " + W + " " + H, height: H, role: "img" }, host);
+    // grid + axis
+    var ticks;
+    if (opts.max) ticks = [0, .25, .5, .75, 1].map(function (f) { return f * max; });
+    else { var st = niceStep(max / 4); max = Math.ceil(max / st) * st; ticks = []; for (var t = 0; t <= max + 1e-9; t += st) ticks.push(t); }
+    var every = plotW / (ticks.length - 1) < 48 ? 2 : 1;
+    ticks.forEach(function (t, ti) {
+      var x = labW + plotW * t / max;
+      el("line", { x1: x, x2: x, y1: axisH - 4, y2: H - rowGap / 2, "class": "gl" }, svg);
+      if (ti % every === 0) el("text", { x: x, y: 10, "text-anchor": "middle" }, svg, opts.tickFmt ? opts.tickFmt(t) : fmt(t));
+    });
+    rows.forEach(function (r, ri) {
+      var y0 = axisH + ri * (groupH + rowGap) + rowGap / 2;
+      var g = el("g", { "class": "row" }, svg);
+      var lt = el("text", { x: labW - 8, y: y0 + groupH / 2 + 4, "text-anchor": "end", "class": "lab" }, g, r.label);
+      if (r.label.length * 6.6 > labW - 10) { lt.textContent = r.label.slice(0, Math.floor((labW - 14) / 6.6)) + "…"; el("title", {}, lt, r.label); }
+      models.forEach(function (m, mi) {
+        var c = r.cells[m], y = y0 + mi * (barH + gap);
+        if (!c || c.na || !isNum(c.v)) {
+          el("text", { x: labW + 4, y: y + barH - 2, "class": "na" }, g, (c && c.na) || "not run");
+          return;
+        }
+        var w = Math.max(c.v > 0 ? 2 : 0, plotW * Math.min(c.v, max) / max);
+        // bar: square at the baseline, 4px rounded data end
+        var rr = Math.min(4, w / 2);
+        var d = "M" + labW + "," + y + "h" + (w - rr) + "a" + rr + "," + rr + " 0 0 1 " + rr + "," + rr + "v" + (barH - 2 * rr) +
+                "a" + rr + "," + rr + " 0 0 1 " + (-rr) + "," + rr + "h" + (rr - w) + "z";
+        if (w > 0) el("path", { d: d, "class": "bar", style: "fill:var(" + colorOf[m] + ")" }, g);
+        else el("line", { x1: labW, x2: labW, y1: y, y2: y + barH, style: "stroke:var(" + colorOf[m] + ");stroke-width:2" }, g);
+        el("text", { x: labW + w + 5, y: y + barH - 2, "class": "val" }, g, c.text != null ? c.text : (opts.fmt || fmt)(c.v));
+        var hit = el("rect", { x: 0, y: y - gap / 2, width: W, height: barH + gap, "class": "hit" }, g);
+        bindTip(hit, "<b>" + esc(name(m)) + "</b><br>" + esc(r.label) + ": " + esc(c.text != null ? c.text : (opts.fmt || fmt)(c.v)) + (c.tip ? "<br>" + c.tip : ""));
+      });
+    });
+  }
+
+  function niceStep(raw) { var p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p; }
+  function get(o, path) { return path.split(".").reduce(function (a, k) { return a == null ? a : a[k]; }, o); }
+  function suiteOf(s, m) { return get(D, "suites." + s + ".byBench")?.[m]; }
+  function tpOf(m) { return (D.throughput.byBench || {})[m]; }
+
+  function headline(m) {
+    var sm = suiteOf("smartness", m), rv = suiteOf("review", m), ag = suiteOf("agent", m), tp = tpOf(m);
+    var h = {
+      smart: sm && sm.summary ? sm.summary.score : null,
+      judge: sm && sm.summary ? sm.summary.judgeScore : null,
+      review: rv && rv.summary ? rv.summary.score : null,
+      agent: ag && ag.summary ? ag.summary.passRate : null,
+      process: ag && ag.summary ? ag.summary.processRate : null,
+      hidden: ag && ag.summary && isNum(ag.summary.hiddenRate) ? ag.summary.hiddenRate : null,
+      decode: tp ? median(Object.values(tp.scen).map(function (c) { return c.decodeTps; })) : null,
+      prefill: tp ? bestValidPrefill(tp) : null
+    };
+    return h;
+  }
+  function median(xs) { xs = xs.filter(isNum).sort(function (a, b) { return a - b; }); if (!xs.length) return null; var k = xs.length >> 1; return xs.length % 2 ? xs[k] : (xs[k - 1] + xs[k]) / 2; }
+  function bestValidPrefill(tp) {
+    var s = tp.scen["p8k-o64"] || tp.scen["p8k-o512"];
+    return s && s.promptValid ? s.prefillTps : null;
+  }
+
+  function renderTiles() {
+    var cur = CMP, H = {};
+    PAIR.forEach(function (m) { H[m] = headline(m); });
+    function delta(v, ov, isPct) {
+      var diff = isPct ? (v - ov) * 100 : (ov ? (v / ov - 1) * 100 : 0);
+      if (Math.abs(diff) < 1) return "≈ same";
+      return '<span class="' + (diff > 0 ? "up" : "down") + '">' + (diff > 0 ? "▲ " : "▼ ") + Math.abs(Math.round(diff)) + (isPct ? " pts" : "%") + "</span>";
+    }
+    // suite/field given: when the two runs cover different cases, the delta uses only the shared ones
+    function cmp(key, isPct, suite, field) {
+      if (!BASE) return "no other benchmark yet";
+      var v = H[cur][key], ov = H[BASE][key];
+      if (!isNum(ov)) return "base: " + missing(key, BASE);
+      var txt = "base: " + (isPct ? pct(ov) : fmt(ov));
+      if (!isNum(v)) return txt;
+      if (suite) {
+        var A = suiteOf(suite, cur).scen, B = suiteOf(suite, BASE).scen;
+        var both = Object.keys(A).filter(function (k) { return B[k]; });
+        if (both.length < Object.keys(A).length || both.length < Object.keys(B).length) {
+          if (!both.length) return txt + "<br>no shared cases";
+          var avg = function (S) { return both.reduce(function (t, k) { return t + (S[k][field] || 0); }, 0) / both.length; };
+          return txt + "<br>on " + both.length + " shared case" + (both.length > 1 ? "s" : "") + ": " + delta(avg(A), avg(B), true);
+        }
+      }
+      return txt + " " + delta(v, ov, isPct);
+    }
+    // decode: the two benchmarks may cover different prompt sizes, so compare medians over the shared ones
+    function cmpDecode() {
+      if (!BASE || !isNum(H[cur].decode) || !isNum(H[BASE].decode)) return cmp("decode");
+      var A = tpOf(cur).scen, B = tpOf(BASE).scen, txt = "base: " + fmt(H[BASE].decode);
+      var both = Object.keys(A).filter(function (k) { return B[k] && isNum(A[k].decodeTps) && isNum(B[k].decodeTps); });
+      if (!both.length) return txt + "<br>different prompts, not comparable";
+      var med = function (S) { return median(both.map(function (k) { return S[k].decodeTps; })); };
+      var partial = both.length < Object.keys(A).length || both.length < Object.keys(B).length;
+      return txt + (partial ? "<br>on " + both.length + " shared size" + (both.length > 1 ? "s" : "") + ": " : " ") + delta(med(A), med(B));
+    }
+    function missing(key, m) { return key === "prefill" && tpOf(m) && byId[m].kind === "full" ? "invalid" : "not run"; }
+    function val(key, isPct) { var v = H[cur][key]; return isNum(v) ? (isPct ? pct(v) : fmt(v)) : missing(key, cur); }
+    function unit(key) { return isNum(H[cur][key]) ? "tok/s" : ""; }
+    var tiles = [
+      ["Smartness (rubric)", val("smart", true), "", cmp("smart", true, "smartness", "score")],
+      ["Code review F1", val("review", true), "", cmp("review", true, "review", "score")],
+      ["Agent tasks passed", val("agent", true), agentCount(cur), cmp("agent", true, "agent", "okRate")],
+      ["Decode", val("decode"), unit("decode"), cmpDecode()],
+      ["Prefill @8k prompt", val("prefill"), unit("prefill"), cmp("prefill")]
+    ];
+    tiles = tiles.filter(function (t) { return !(t[1] === "not run" && (!BASE || t[3] === "base: not run")); });
+    $("tiles").innerHTML = tiles.map(function (t) {
+      return '<div class="tile"><div class="lbl">' + t[0] + '</div><div class="val">' + t[1] + (t[2] ? " <small>" + t[2] + "</small>" : "") +
+        '</div><div class="cmp">' + t[3] + "</div></div>";
+    }).join("");
+  }
+  function agentCount(m) {
+    var ag = suiteOf("agent", m); if (!ag) return "";
+    var sc = Object.values(ag.scen), ok = sc.filter(function (c) { return c.okRate === 1; }).length;
+    return ok + "/" + sc.length;
+  }
+
+  function renderScorecard() {
+    var defs = [
+      ["Smartness (rubric)", "smart"], ["Self-judge", "judge"], ["Code review F1", "review"],
+      ["Agent outcome", "agent"], ["Agent process", "process"], ["Agent hidden tests", "hidden"]
+    ];
+    var H = {}; PAIR.forEach(function (m) { H[m] = headline(m); });
+    var rows = defs.map(function (d) {
+      var cells = {};
+      PAIR.forEach(function (m) {
+        var v = H[m][d[1]];
+        var s = d[1].indexOf("agent") === 0 || d[1] === "process" || d[1] === "hidden" ? suiteOf("agent", m) : d[1] === "review" ? suiteOf("review", m) : suiteOf("smartness", m);
+        cells[m] = isNum(v) ? { v: v, text: pct(v), tip: s ? "cases: " + Object.keys(s.scen).length + " · " + day(s.ts) + (s.tag ? " · " + esc(s.tag) : "") : "" } : null;
+      });
+      return { label: d[0], cells: cells };
+    });
+    groupedBars($("score"), rows, { max: 1, tickFmt: pct, fmt: pct });
+
+    // takeaway: note coverage gaps in either direction
+    var notes = [];
+    if (BASE) ["smartness", "review", "agent"].forEach(function (s) {
+      var A = suiteOf(s, BASE), B = suiteOf(s, CMP);
+      if (!A && !B) { notes.push("neither benchmark ran " + s); return; }
+      if (!A || !B) { notes.push(name(A ? CMP : BASE) + " has no " + s + " run"); return; }
+      var a = Object.keys(A.scen), b = Object.keys(B.scen), both = a.filter(function (k) { return B.scen[k]; }).length;
+      if (both < a.length || both < b.length) notes.push(s + " shares " + both + " case" + (both === 1 ? "" : "s") + " (base ran " + a.length + ", comparison " + b.length + ")");
+    });
+    $("score-take").textContent = !BASE ? "Only one benchmark has been recorded so far."
+      : PAIR.every(function (m) { return byId[m].kind === "quick"; }) ? "Quick checks only measure speed; see Decode speed below."
+      : notes.length ? "Not a like-for-like comparison: " + notes.join("; ") + ". Pick benchmarks that cover the same suites for a clean comparison."
+      : "Both benchmarks ran the same case set.";
+  }
+
+  function perCase(suite, host, takeHost, tipFn) {
+    var S = D.suites[suite] || { scenarios: [] };
+    var rows = S.scenarios.filter(function (sc) {
+      return PAIR.some(function (m) { return S.byBench[m] && S.byBench[m].scen[sc]; });
+    }).map(function (sc) {
+      var cells = {};
+      PAIR.forEach(function (m) {
+        var c = S.byBench[m] && S.byBench[m].scen[sc];
+        if (!c) { cells[m] = null; return; }
+        var trunc = c.truncated ? " ✂" + (c.n > 1 ? c.truncated + "/" + c.n : "") : "";
+        cells[m] = { v: c.score, text: pct(c.score) + trunc, tip: tipFn(c) };
+      });
+      return { label: sc, cells: cells };
+    });
+    groupedBars(host, rows, { max: 1, tickFmt: pct, fmt: pct });
+    return rows;
+  }
+
+  function renderSmart() {
+    var rows = perCase("smartness", $("smart"), null, function (c) {
+      return "self-judge: " + pct(c.judge) + "<br>tokens: " + fmt(c.tokens, 0) + " · " + fmt(c.wallSec) + " s" + (c.truncated ? "<br>✂ hit max_tokens" : "") + (c.n > 1 ? "<br>mean of " + c.n + " reps" : "");
+    });
+    var cur = CMP, S = D.suites.smartness.byBench[cur];
+    if (!S) { $("smart-take").textContent = name(cur) + " has no smartness run."; return; }
+    var sc = S.scen, worst = Object.keys(sc).sort(function (a, b) { return sc[a].score - sc[b].score; })[0];
+    var tr = Object.keys(sc).filter(function (k) { return sc[k].truncated; });
+    $("smart-take").textContent = name(cur) + " averages " + pct(S.summary && S.summary.score) + " over " + Object.keys(sc).length + (Object.keys(sc).length === 1 ? " case" : " cases") + ". Weakest: " + worst + " (" + pct(sc[worst].score) + ")" +
+      (tr.length ? "; " + tr.join(", ") + " truncated at max_tokens." : ".");
+  }
+
+  function renderReview() {
+    perCase("review", $("review"), null, function (c) {
+      return "recall " + pct(c.recall) + " · precision " + pct(c.precision) + "<br>false positives: " + fmt(c.fp, 1) + " · " + fmt(c.tokens, 0) + " tokens · " + fmt(c.wallSec) + " s" + (c.truncated ? "<br>✂ hit max_tokens" : "");
+    });
+    var cur = CMP, S = D.suites.review.byBench[cur];
+    var others = PAIR.filter(function (o) { return o !== CMP && D.suites.review.byBench[o]; });
+    if (!S) { $("review-take").textContent = name(cur) + " has no review run."; return; }
+    var sm = S.summary || {};
+    $("review-take").textContent = name(cur) + ": F1 " + pct(sm.score) + " (recall " + pct(sm.recall) + ", precision " + pct(sm.precision) + ", " + fmt(sm.findings, 1) + " findings/case)." +
+      (others.length ? "" : " The base benchmark has no review run to compare against.");
+  }
+
+  function renderAgent() {
+    var S = D.suites.agent, host = $("agent");
+    if (!S || !S.scenarios.length) { host.innerHTML = '<div class="empty">No agent runs yet.</div>'; return; }
+    var html = "<table><thead><tr><th>task</th>" + PAIR.map(function (m) {
+      return '<th colspan="4"' + (m === CMP ? ' class="cur"' : "") + '><i class="sw" style="background:var(' + colorOf[m] + ');margin-right:6px"></i>' + esc(name(m)) + "</th>";
+    }).join("") + "</tr><tr><th></th>" + PAIR.map(function () { return '<th>outcome</th><th>process</th><th class="num">hidden</th><th class="num">time</th>'; }).join("") + "</tr></thead><tbody>";
+    S.scenarios.forEach(function (sc) {
+      if (!PAIR.some(function (m) { return S.byBench[m] && S.byBench[m].scen[sc]; })) return;
+      html += "<tr><td>" + esc(sc) + "</td>";
+      PAIR.forEach(function (m) {
+        var c = S.byBench[m] && S.byBench[m].scen[sc];
+        if (!c) { html += '<td class="dim" colspan="4">not run</td>'; return; }
+        var ok = c.okRate === 1, pok = c.processOk === 1;
+        html += '<td class="' + (ok ? "ok" : "ko") + '">' + (ok ? "✓ pass" : "✗ fail") + "</td>" +
+          '<td class="' + (pok ? "ok" : "ko") + '">' + (pok ? "✓" : "✗") + "</td>" +
+          '<td class="num">' + (isNum(c.hiddenTotal) ? fmt(c.hiddenPassed, 0) + "/" + fmt(c.hiddenTotal, 0) : '<span class="dim">–</span>') + "</td>" +
+          '<td class="num">' + fmt(c.wallSec) + " s</td>";
+      });
+      html += "</tr>";
+    });
+    html += "</tbody></table>";
+    host.innerHTML = html;
+    var cur = CMP, C = S.byBench[cur];
+    if (C) {
+      var all = Object.values(C.scen), pass = all.filter(function (c) { return c.okRate === 1; }).length;
+      var t = all.map(function (c) { return c.wallSec; }).filter(isNum);
+      $("agent-take").textContent = name(cur) + " passes " + pass + " of " + all.length + " tasks, median " + fmt(median(t)) + " s per task, thinking share " + pct(C.summary && C.summary.thinkingShare) + " of output tokens.";
+    } else $("agent-take").textContent = name(cur) + " has no agent run.";
+  }
+
+  function renderThroughput() {
+    var T = D.throughput;
+    function rows(key, guard) {
+      return T.scenarios.filter(function (sc) {
+        return PAIR.some(function (m) { var c = T.byBench[m] && T.byBench[m].scen[sc]; return c && !(guard && c.quick); });
+      }).map(function (sc) {
+        var cells = {};
+        PAIR.forEach(function (m) {
+          var c = T.byBench[m] && T.byBench[m].scen[sc];
+          if (!c) { cells[m] = null; return; }
+          if (c.quick) { cells[m] = guard ? null : { v: c[key], tip: "TTFT " + fmt(c.ttft * 1000, 0) + " ms" + (isNum(c.acceptLen) ? "<br>MTP accept length (whole run): " + fmt(c.acceptLen, 2) : "") }; return; }
+          if (guard && !c.promptValid) { cells[m] = { na: "invalid: server saw " + fmt(c.promptTokens, 0) + " prompt tok" }; return; }
+          cells[m] = { v: c[key], tip: "TTFT " + fmt(c.ttft * 1000, 0) + " ms · ITL p50 " + fmt(c.itlP50Ms) + " / p99 " + fmt(c.itlP99Ms) + " ms<br>prompt tokens seen: " + fmt(c.promptTokens, 0) +
+            (isNum(c.acceptLen) ? "<br>MTP accept length: " + fmt(c.acceptLen, 2) : "") + "<br>median of " + c.n + " reps" + (c.srvClean < 1 ? " · server-side metrics unavailable" : "") };
+        });
+        return { label: sc, cells: cells };
+      });
+    }
+    groupedBars($("decode"), rows("decodeTps"), {});
+    groupedBars($("prefill"), rows("prefillTps", true), {});
+
+    var cur = CMP, H = {};
+    PAIR.forEach(function (m) { H[m] = headline(m); });
+    var o = PAIR.filter(function (m) { return m !== CMP && isNum(H[m].decode); });
+    $("decode-take").textContent = isNum(H[cur].decode)
+      ? name(cur) + " decodes at a median " + fmt(H[cur].decode) + " tok/s across sizes" + (o.length ? "; " + o.map(function (m) { return name(m) + " " + fmt(H[m].decode); }).join(", ") + "." : ".")
+      : "No throughput run for " + name(cur) + ".";
+    if (BASE && byId[BASE].maxTokens && byId[CMP].maxTokens && byId[BASE].maxTokens !== byId[CMP].maxTokens)
+      $("decode-take").textContent += " Note: output limits differ (base " + byId[BASE].maxTokens + ", comparison " + byId[CMP].maxTokens + " tokens), which can shift tok/s a little.";
+    var ran = PAIR.filter(function (m) { return tpOf(m) && byId[m].kind === "full"; }), bad = ran.filter(function (m) { return Object.values(tpOf(m).scen).some(function (c) { return !c.promptValid; }); });
+    $("prefill-take").textContent = !ran.length ? "Neither benchmark measured prefill speed."
+      : bad.length ? "⚠ " + bad.map(name).join(" and ") + ": the server reported far fewer prompt tokens than were sent, so the long prompts were never actually prefilled. Those prefill and TTFT numbers can't be trusted; decode probably can."
+      : "All prefill runs saw the full prompt.";
+  }
+
+  function modelColor(m) { return m === modelOf(CMP) ? "--s1" : BASE && m === modelOf(BASE) ? "--s2" : null; }
+
+  function renderQuick() {
+    var Q = D.quick || [], host = $("quick");
+    host.innerHTML = "";
+    if (!Q.length) { host.innerHTML = '<div class="empty">No bench.jsonl records.</div>'; return; }
+    var W = Math.max(280, host.clientWidth || 600), labW = Math.min(260, Math.round(W * 0.42)), valW = 70, barH = 14, gap = 8, axisH = 18;
+    var plotW = W - labW - valW, H = axisH + Q.length * (barH + gap);
+    var max = Math.max.apply(null, Q.map(function (q) { return q.bestDecode || q.medianDecode || 0; })) || 1;
+    var svg = el("svg", { viewBox: "0 0 " + W + " " + H, height: H, role: "img" }, host);
+    var step = max > 400 ? 100 : 50; while (plotW * step / max < 40) step *= 2;
+    for (var t = 0; t <= max; t += step) {
+      var x = labW + plotW * t / max;
+      el("line", { x1: x, x2: x, y1: axisH - 4, y2: H, "class": "gl" }, svg);
+      el("text", { x: x, y: 10, "text-anchor": "middle" }, svg, t);
+    }
+    Q.forEach(function (q, i) {
+      var y = axisH + i * (barH + gap) + gap / 2, isCur = PAIR.some(function (id) { return modelOf(id) === q.model; }), inSuite = modelColor(q.model);
+      var g = el("g", { "class": "row" }, svg);
+      var name = short(q.model), maxCh = Math.floor((labW - 10) / 6.6);
+      el("text", { x: labW - 8, y: y + barH - 3, "text-anchor": "end", "class": "lab", style: isCur ? "font-weight:600" : "" }, g, name.length > maxCh ? name.slice(0, maxCh - 1) + "…" : name);
+      var v = q.medianDecode;
+      if (isNum(v)) {
+        var w = Math.max(2, plotW * v / max), rr = Math.min(4, w / 2);
+        var col = inSuite ? "var(" + inSuite + ")" : "var(--muted)";
+        el("path", { d: "M" + labW + "," + y + "h" + (w - rr) + "a" + rr + "," + rr + " 0 0 1 " + rr + "," + rr + "v" + (barH - 2 * rr) + "a" + rr + "," + rr + " 0 0 1 " + (-rr) + "," + rr + "h" + (rr - w) + "z", "class": "bar", style: "fill:" + col }, g);
+        if (isNum(q.bestDecode) && q.bestDecode > v) {
+          var bx = labW + plotW * q.bestDecode / max;
+          el("line", { x1: bx, x2: bx, y1: y - 2, y2: y + barH + 2, style: "stroke:var(--text-2);stroke-width:2" }, g);
+        }
+        el("text", { x: labW + plotW * Math.max(v, q.bestDecode || 0) / max + 6, y: y + barH - 3, "class": "val" }, g, fmt(v) + (q.decodeIsTotal ? "*" : ""));
+      } else el("text", { x: labW + 4, y: y + barH - 3, "class": "na" }, g, "no decode figure");
+      var hit = el("rect", { x: 0, y: y - gap / 2, width: W, height: barH + gap, "class": "hit" }, g);
+      bindTip(hit, "<b>" + esc(q.model) + "</b><br>median " + fmt(q.medianDecode) + " · best " + fmt(q.bestDecode) + " · latest " + fmt(q.latestDecode) + " tok/s" +
+        (q.decodeIsTotal ? "<br>* diffusion model: total tok/s (no per-token decode)" : "") +
+        "<br>TTFT (latest) " + fmt(q.latestTtft * 1000, 0) + " ms" + (isNum(q.acceptLen) ? " · MTP accept len " + fmt(q.acceptLen, 2) : "") +
+        "<br>" + q.runs + " run" + (q.runs > 1 ? "s" : "") + ", last " + day(q.lastTs));
+    });
+    $("quick-take").textContent = PAIR.map(modelOf).filter(function (m, i, a) { return a.indexOf(m) === i; }).map(function (m) {
+      var i = Q.findIndex(function (q) { return q.model === m; });
+      return i < 0 ? short(m) + " has no bench-inference.ts run yet" : short(m) + " ranks #" + (i + 1) + " of " + Q.length + " at " + fmt(Q[i].medianDecode) + " tok/s";
+    }).join("; ") + ". Models in the selected benchmarks are colored; * = diffusion model, total tok/s.";
+  }
+
+  function renderLog() {
+    var full = D.benches.filter(function (b) { return b.kind === "full"; }).length;
+    $("log-sub").textContent = full + " bench.sh passes and " + (D.benches.length - full) + " quick decode checks, newest first. Selected benchmarks are bold. Times are UTC.";
+    var html = "<table><thead><tr><th>finished</th><th>model</th><th>tag</th><th>type</th>" +
+      ["smartness", "review F1", "agent", "decode tok/s"].map(function (h) { return '<th class="num">' + h + "</th>"; }).join("") + "</tr></thead><tbody>";
+    D.benches.forEach(function (b) {
+      var H = headline(b.id), role = b.id === CMP ? "comparison" : b.id === BASE ? "base" : "";
+      html += "<tr" + (role ? ' class="cur"' : "") + "><td>" + esc(String(b.ts).replace("T", " ").slice(0, 16)) + "</td><td>" +
+        (role ? '<i class="sw" title="' + role + '" style="background:var(' + colorOf[b.id] + ');margin-right:6px"></i>' : "") + esc(short(b.model)) + "</td><td>" + esc(b.tag || "") +
+        "</td><td>" + (b.kind === "full" ? "bench.sh" : "quick") + "</td>" +
+        [pct(H.smart), pct(H.review), pct(H.agent), fmt(H.decode)].map(function (v) { return '<td class="num">' + v + "</td>"; }).join("") + "</tr>";
+    });
+    $("log").innerHTML = html + "</tbody></table>";
+  }
+
+  // D.benches is newest first. Defaults: comparison = latest benchmark of the running model (full pass preferred);
+  // base = latest benchmark of another model, same kind if possible, else an earlier run of the same model.
+  function choosePair() {
+    var all = D.benches;
+    byId = {}; all.forEach(function (b) { byId[b.id] = b; });
+    function first() { // first match of the first predicate that matches anything
+      for (var i = 0; i < arguments.length; i++) { var b = all.find(arguments[i]); if (b) return b.id; }
+      return null;
+    }
+    CMP = byId[picked.cmp] ? picked.cmp : first(
+      function (b) { return b.model === D.running && b.kind === "full"; },
+      function (b) { return b.model === D.running; },
+      function (b) { return b.kind === "full"; },
+      function () { return true; });
+    var c = byId[CMP];
+    BASE = byId[picked.base] && picked.base !== CMP ? picked.base : first(
+      function (b) { return b.model !== c.model && b.kind === c.kind; },
+      function (b) { return b.model !== c.model; },
+      function (b) { return b.id !== CMP && b.kind === c.kind; },
+      function (b) { return b.id !== CMP; });
+    PAIR = BASE ? [BASE, CMP] : [CMP];
+    colorOf = {}; colorOf[CMP] = "--s1"; if (BASE) colorOf[BASE] = "--s2"; // color follows the role, matching the pickers
+  }
+  function renderPickers() {
+    var models = [];
+    D.benches.forEach(function (b) { if (models.indexOf(b.model) < 0) models.push(b.model); });
+    var html = models.map(function (m) {
+      return '<optgroup label="' + esc(short(m)) + (m === D.running ? " (running)" : "") + '">' + D.benches.filter(function (b) { return b.model === m; }).map(function (b) {
+        return '<option value="' + esc(b.id) + '">' + esc(stamp(b.ts) + " · " + short(m) + (b.kind === "quick" ? " · quick" : "") + (b.tag ? " · " + b.tag : "")) + "</option>";
+      }).join("") + "</optgroup>";
+    }).join("");
+    $("sel-base").innerHTML = (BASE ? "" : '<option value="">none yet</option>') + html; $("sel-cmp").innerHTML = html;
+    $("sel-base").value = BASE || ""; $("sel-cmp").value = CMP;
+    function detail(id) {
+      var b = byId[id]; if (!b) return "";
+      return (b.kind === "full" ? "bench.sh: " : "bench-inference.ts: ") + b.suites.join(", ") + (b.maxTokens ? ", max " + b.maxTokens + " tokens" : "") + (b.serverVersion ? " · vLLM " + b.serverVersion : "");
+    }
+    $("det-base").textContent = detail(BASE); $("det-cmp").textContent = detail(CMP);
+  }
+  // Picking the benchmark already on the other side swaps the two.
+  $("sel-base").addEventListener("change", function () {
+    if (this.value === CMP) picked.cmp = BASE;
+    picked.base = this.value; render(D);
+  });
+  $("sel-cmp").addEventListener("change", function () {
+    if (this.value === BASE) picked.base = CMP;
+    picked.cmp = this.value; render(D);
+  });
+
+  function render(d) {
+    if (!d || !d.benches || !d.benches.length) { $("subtitle").textContent = "No data: read.sh returned nothing usable."; return; }
+    D = d;
+    choosePair();
+    renderPickers();
+    var same = BASE && modelOf(BASE) === modelOf(CMP);
+    $("title").textContent = same ? short(modelOf(CMP)) + ": " + stamp(byId[CMP].ts) + " vs " + stamp(byId[BASE].ts)
+      : short(modelOf(CMP)) + (BASE ? " vs " + short(modelOf(BASE)) : "");
+    var known = D.benches.some(function (b) { return b.model === D.running; });
+    $("subtitle").innerHTML = (D.running ? "Running now: <b>" + esc(short(D.running)) + "</b>" + (known ? "." : " (not benchmarked yet, so the comparison defaults to the latest benchmark).")
+      : "No model server reachable on :8000, so the comparison defaults to the latest benchmark.") + " Times are UTC.";
+    // hide sections neither benchmark has data for (before drawing: charts measure their width)
+    var any = function (f) { return PAIR.some(f); }, vis = {
+      smart: any(function (m) { return suiteOf("smartness", m); }), review: any(function (m) { return suiteOf("review", m); }),
+      agent: any(function (m) { return suiteOf("agent", m); }), decode: any(tpOf),
+      prefill: any(function (m) { return tpOf(m) && byId[m].kind === "full"; }) };
+    vis.score = vis.smart || vis.review || vis.agent;
+    for (var k in vis) $(k).closest("section").hidden = !vis[k];
+    legends(); renderTiles(); renderScorecard(); renderSmart(); renderReview(); renderAgent(); renderThroughput(); renderQuick(); renderLog();
+  }
+
+  var last;
+  viz.onData(function (d) { last = d.json; render(last); });
+  var rt; addEventListener("resize", function () { clearTimeout(rt); rt = setTimeout(function () { if (last) render(last); }, 150); });
+})();
+</script>
+</body>
+</html>

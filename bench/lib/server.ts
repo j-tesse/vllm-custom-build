@@ -33,14 +33,27 @@ export async function detectServerVersion(host: string): Promise<string | null> 
 }
 
 /** vLLM's /tokenize. Used to calibrate filler prompts to a token target. */
+/**
+ * Token count via /tokenize. vLLM takes `prompt` and returns `count`;
+ * llama.cpp takes `content`, returns `tokens[]`, and answers a vLLM-shaped body
+ * with `{"tokens":[]}`. That 0 once made calibration produce an empty filler, so
+ * every throughput prompt was ~65 tokens. Throws rather than return a non-count.
+ */
 export async function countTokens(host: string, model: string, text: string): Promise<number> {
-  const r = await fetch(`http://${host}/tokenize`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model, prompt: text, add_special_tokens: false }),
-  });
-  if (!r.ok) throw new Error(`POST /tokenize: HTTP ${r.status}: ${await r.text()}`);
-  return (await r.json()).count;
+  const post = async (body: object) => {
+    const r = await fetch(`http://${host}/tokenize`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!r.ok) throw new Error(`POST /tokenize: HTTP ${r.status}: ${await r.text()}`);
+    return r.json();
+  };
+  let j = await post({ model, prompt: text, add_special_tokens: false });
+  if (typeof j.count !== "number") j = await post({ content: text, add_special: false });
+  const n = typeof j.count === "number" ? j.count : Array.isArray(j.tokens) ? j.tokens.length : NaN;
+  if (!(n > 0) && text.length > 0) throw new Error(`POST /tokenize: no token count in ${JSON.stringify(j).slice(0, 200)}`);
+  return n;
 }
 
 export type Grab = (metric: string) => number | null;
