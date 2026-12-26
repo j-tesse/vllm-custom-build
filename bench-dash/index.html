@@ -84,6 +84,9 @@
   .conv summary .t { flex: 1 1 220px; min-width: 0; font-weight: 500; }
   .conv summary .w { font-size: 12px; color: var(--text-2); display: inline-flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; }
   .conv .body { padding: 0 0 16px; }
+  .conv .fold { display: block; margin: 8px auto 0; padding: 8px 16px; border: 0; background: none; font: inherit; font-size: 13px; color: var(--text-2); cursor: pointer; }
+  .conv .fold:hover { color: var(--text); text-decoration: underline; }
+  .conv .fold:focus-visible { outline: 2px solid var(--s1); outline-offset: 1px; }
   .chat { display: flex; flex-direction: column; gap: 8px; }
   .msg { max-width: min(92%, 680px); padding: 8px 11px; border-radius: 10px; background: var(--surface-2); align-self: flex-start; min-width: 0; }
   .msg.user { align-self: flex-end; border: 1px solid var(--border); background: transparent; }
@@ -501,11 +504,23 @@
       }).join("");
       return '<details class="conv" data-sc="' + esc(r.sc) + '"' + (convOpen[r.sc] ? " open" : "") + '><summary><span class="t">' + esc(p.title || r.sc) + "</span>" + words +
         '</summary><div class="body"><div class="chat">' + chat + "</div>" + (p.probes ? '<p class="look"><b>Look for:</b> ' + inline(p.probes) + "</p>" : "") +
-        '<div class="replies' + (PAIR.length > 1 ? " two" : "") + '">' + replies + "</div></div></details>";
+        '<div class="replies' + (PAIR.length > 1 ? " two" : "") + '">' + replies + '</div><button type="button" class="fold">Collapse ▴</button></div></details>';
     }).join("");
     var items = Array.prototype.slice.call(host.querySelectorAll("details"));
     function label() { all.textContent = items.every(function (d) { return d.open; }) ? "Collapse all" : "Expand all"; }
     items.forEach(function (d) { d.addEventListener("toggle", function () { convOpen[d.dataset.sc] = d.open; label(); }); });
+    items.forEach(function (d) {
+      d.querySelector(".fold").addEventListener("click", function () {
+        // Scroll by the height lost, so what follows stays put and the collapsed row lands near the pointer.
+        // Native scroll anchoring is paused meanwhile, or the browser could compensate a second time.
+        var root = document.documentElement, before = d.getBoundingClientRect().bottom;
+        root.style.overflowAnchor = "none";
+        d.open = false;
+        scrollBy({ top: d.getBoundingClientRect().bottom - before, behavior: "instant" });
+        d.querySelector("summary").focus({ preventScroll: true });
+        requestAnimationFrame(function () { requestAnimationFrame(function () { root.style.overflowAnchor = ""; }); });
+      });
+    });
     all.onclick = function () { var open = !items.every(function (d) { return d.open; }); items.forEach(function (d) { d.open = open; }); };
     label();
     take.textContent = PAIR.map(function (id, i) {
