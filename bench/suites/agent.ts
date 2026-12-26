@@ -249,6 +249,8 @@ export const agent: Suite = {
     const why = preflight(ctx);
     if (why) {
       ctx.log(`  skipped: ${why}`);
+      // Diffusion models can't run this suite; any other reason is a fixable setup problem.
+      if (!ctx.isDiffusion) process.exitCode = 1;
       return [];
     }
     const reps = ctx.args.reps > 0 ? ctx.args.reps : 1;
