@@ -53,7 +53,8 @@ except Exception as e:
 # Regroup records into passes. There is no pass id in the data, so a new pass starts when the model,
 # tag or server version changes, the suite order (bench.sh ORDER) doesn't advance, or 2 h go by.
 from datetime import datetime
-ORDER = ["smartness", "review", "agent", "throughput"]
+# Keep in sync with bench.sh: a suite missing here ranks as 0 and splits its pass in two.
+ORDER = ["conversation", "smartness", "review", "agent", "throughput"]
 when = lambda r: datetime.fromisoformat(r["ts"].replace("Z", "+00:00"))
 rank = lambda r: [ORDER.index(x) for x in r.get("suites", []) if x in ORDER] or [0]
 passes = []
@@ -118,6 +119,36 @@ for s in ["smartness", "review", "agent"]:
                        "summary": (r.get("summary") or {}).get(s), "scen": scen}
     suites[s] = {"scenarios": sorted(scen_names), "byBench": by_bench}
 
+# conversations: unscored, so the page gets the replies themselves. Prompts are deduplicated across runs;
+# a reply points at the wording it answered ("prompt"), so edited cases stay distinguishable.
+# Reasoning text is left out (large); its token count is kept.
+conv = {"scenarios": [], "prompts": [], "byBench": {}}
+prompt_idx = {}
+for m in reversed(ids):  # oldest first: a higher prompt index is a newer wording
+    r = latest.get((m, "conversation"))
+    if not r: continue
+    scen = {}
+    for name, xs in scen_rows(r, "conversation").items():
+        if name not in conv["scenarios"]: conv["scenarios"].append(name)
+        rows = []
+        for x in xs:
+            d, M = x.get("details") or {}, x.get("metrics") or {}
+            p = None
+            if d.get("messages"):
+                key = json.dumps([name, d["messages"]])
+                if key not in prompt_idx:
+                    prompt_idx[key] = len(conv["prompts"])
+                    conv["prompts"].append({"scenario": name, "messages": d["messages"]})
+                p = prompt_idx[key]
+                conv["prompts"][p].update(title=d.get("title"), probes=d.get("probes"))
+            rows.append({"prompt": p, "answer": d.get("answer") or "", "error": x.get("error"), "ok": bool(x.get("ok")),
+                         "truncated": d.get("finishReason") == "length", "words": M.get("words"),
+                         "reasoningTokens": M.get("reasoningTokens"), "wallSec": M.get("wallSec")})
+        scen[name] = rows
+    conv["byBench"][m] = {"ts": r["ts"], "tag": r.get("tag"),
+                          "thinking": (r.get("args") or {}).get("thinking") or "", "scen": scen}
+conv["scenarios"].sort()
+
 # throughput: medians per scenario
 tp = {"scenarios": [], "byBench": {}}
 order = lambda n: (int(n.split("-")[0][1:].replace("k", "000")), int(n.split("-o")[1]))
@@ -179,6 +210,6 @@ for m, pts in qm.items():
                       "acceptLen": med([p["acceptLen"] for p in pts]), "points": pts})
 quick_out.sort(key=lambda q: -(q["medianDecode"] or 0))
 
-json.dump({"running": running, "benches": benches, "suites": suites, "throughput": tp, "quick": quick_out},
+json.dump({"running": running, "benches": benches, "suites": suites, "conversation": conv, "throughput": tp, "quick": quick_out},
           sys.stdout, separators=(",", ":"))
 PY

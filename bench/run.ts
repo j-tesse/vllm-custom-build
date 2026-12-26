@@ -1,6 +1,6 @@
 #!/usr/bin/env -S node
 /**
- * Benchmark framework entry point: throughput, smartness, review and agent suites
+ * Benchmark framework entry point: conversation, smartness, review, agent and throughput suites
  * against a running vLLM server. See CLAUDE.md "bench/" and the doc comment at
  * the top of each suites/*.ts for what each one measures and why.
  *
@@ -10,11 +10,13 @@
  *
  *     bench/run.ts                          # all suites
  *     bench/run.ts --suite throughput --reps 1 --filter p8k
+ *     bench/run.ts --suite conversation     # unscored; prints each reply
  *     bench/run.ts --suite smartness --judge
  *     bench/run.ts --suite review --reps 3
  *     bench/run.ts --suite agent --thinking low
  *     bench/run.ts --tag b30 --suite all
  *     bench/run.ts --report [--suite agent] [--model Inkling]
+ *     bench/run.ts --report --suite conversation   # replies side by side
  *     bench/run.ts --selftest               # check validators; no server needed
  *
  * Requests are sequential and the server is assumed otherwise idle. Other
@@ -29,6 +31,7 @@ import { report } from "./lib/report.ts";
 import { RESULTS_FILE, saveRecord, type RunRecord, type ScenarioResult } from "./lib/record.ts";
 import { detectDiffusion, detectModel, detectServerVersion } from "./lib/server.ts";
 import { agent, asValidation, emptyTrace, loadTasks, verdict } from "./suites/agent.ts";
+import { conversation, conversationIds, loadConversation, parseConversation } from "./suites/conversation.ts";
 import {
   flagEverythingAnswer, loadReviewCases, parseFindings, perfectAnswer, review, scoreFindings, verifyCase,
 } from "./suites/review.ts";
@@ -37,9 +40,10 @@ import { smartness } from "./suites/smartness.ts";
 import { throughput } from "./suites/throughput.ts";
 import type { Args, Ctx, Suite } from "./suites/types.ts";
 
-// Registration order = run order. Cheap correctness suites run before the
-// long throughput sweep so a broken model fails fast.
-const SUITES: Suite[] = [smartness, review, agent, throughput];
+// Registration order = run order. Conversations go first: short varied requests
+// that also absorb first-request overhead. Then cheap correctness suites, before the
+// long throughput sweep, so a broken model fails fast.
+const SUITES: Suite[] = [conversation, smartness, review, agent, throughput];
 
 function parseArgs(argv: string[]): Args {
   const a: Args = {
@@ -73,9 +77,10 @@ function parseArgs(argv: string[]): Args {
         "  --filter S      only scenarios/cases/tasks whose name contains S\n" +
         "  --judge         smartness: also self-grade with the model under test\n" +
         "  --thinking L    agent: pi --thinking level (default: pi's own setting);\n" +
-        "                  review: request reasoning_effort (default: server's)\n" +
+        "                  review, conversation: request reasoning_effort (default: server's)\n" +
         "  --keep          agent: leave fixture dirs in tmp (paths are logged)\n" +
-        "  --report        print saved history (--suite / --model narrow it)\n" +
+        "  --report        print saved history (--suite / --model narrow it);\n" +
+        "                  with --suite conversation alone, also prints the replies\n" +
         "  --selftest      sanity-check task validators and rubrics; no server needed\n" +
         `  results: ${RESULTS_FILE}`,
       );
@@ -144,6 +149,23 @@ async function selftest(): Promise<boolean> {
       "improve performance slightly.\n\n```commit\nUpdated imports.\n```");
     say(wrong.score < 0.3, `smartness/${c.id} wrong answer scores ${wrong.score.toFixed(2)} (< 0.3)` +
       (wrong.hits.length ? `  hit: ${wrong.hits.join(", ")}` : ""));
+  }
+  for (const id of conversationIds()) {
+    try {
+      say(true, `conversation/${id} parses (${loadConversation(id).messages.length} messages)`);
+    } catch (e) {
+      say(false, (e as Error).message);
+    }
+  }
+  // The parser must reject cases that would ask the model something unintended.
+  const head = "title: t\nprobes: p\n---\n";
+  for (const [what, text] of [
+    ["missing header", "User: hi"], ["Agent as last turn", `${head}User: hi\nAgent: hello`],
+    ["two User turns in a row", `${head}User: hi\nUser: hello`], ["empty turn", `${head}User:`],
+  ]) {
+    let rejected = false;
+    try { parseConversation("selftest", text); } catch { rejected = true; }
+    say(rejected, `conversation parser rejects ${what}`);
   }
   // Review: metadata must point at the planted lines, and the scorer must reward
   // exactly the right answer and punish both silence and flag-everything.

@@ -9,7 +9,7 @@ export interface Args {
   /** Substring filter on scenario names. */
   filter: string | null;
   judge: boolean;
-  /** pi --thinking level for the agent suite; reasoning_effort for review. */
+  /** pi --thinking level for the agent suite; reasoning_effort for review and conversation. */
   thinking: string;
   save: boolean;
   report: boolean;

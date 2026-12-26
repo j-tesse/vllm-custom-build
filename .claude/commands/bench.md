@@ -17,5 +17,6 @@ Run the full benchmark pass (`./bench.sh`) against whatever model `vllm.sh` is s
 
 Terse summary for the user:
 - Model, tag, exit status, and any `FAILED suites`.
+- Conversations are unscored: read the replies (`node bench/run.ts --report --suite conversation --model <id>`) and describe the model's conversational style in 2–4 sentences, quoting the most telling replies. Judge against each case's "Look for" line, and name the ones it missed.
 - Per suite headline numbers (smartness score + judge, review F1 per case, agent ok/processOk/hidden, throughput prefill/decode medians) and how they compare with the previous runs of the same model in the report table.
 - Caveats, per CLAUDE.md "Benchmarks": truncations (`ok=false`) are loops, not wrong answers; `srvClean=0` reps mean other clients on :8000 contaminated server-side metrics; `--quick` throughput is noise. A restart-count increase means the server crashed during the run — say so, results after it are suspect.
