@@ -42,7 +42,8 @@ import type { Args, Ctx, Suite } from "./suites/types.ts";
 
 // Registration order = run order. Conversations go first: short varied requests
 // that also absorb first-request overhead. Then cheap correctness suites, before the
-// long throughput sweep, so a broken model fails fast.
+// long throughput sweep, so a broken model fails fast. bench.sh runs this list
+// (--list-suites), so a suite registered here is picked up there automatically.
 const SUITES: Suite[] = [conversation, smartness, review, agent, throughput];
 
 function parseArgs(argv: string[]): Args {
@@ -68,11 +69,16 @@ function parseArgs(argv: string[]): Args {
     else if (x === "--keep") a.keep = true;
     else if (x === "--report") a.report = true;
     else if (x === "--selftest") a.selftest = true;
+    else if (x === "--list-suites") {
+      console.log(SUITES.map((s) => s.name).join("\n"));
+      process.exit(0);
+    }
     else if (x === "-h" || x === "--help") {
       console.log(
         `usage: bench/run.ts [--suite ${SUITES.map((s) => s.name).join(",")}|all] [--host H:P] [--model ID]\n` +
         "                    [--tag LABEL] [--reps N] [--filter SUBSTR] [--judge] [--thinking LEVEL]\n" +
-        "                    [--task-timeout SEC] [--keep] [--no-save] [--report] [--selftest]\n\n" +
+        "                    [--task-timeout SEC] [--keep] [--no-save] [--report] [--selftest]\n" +
+        "                    [--list-suites]\n\n" +
         "  --reps N        repetitions per scenario (default: throughput 3, others 1)\n" +
         "  --filter S      only scenarios/cases/tasks whose name contains S\n" +
         "  --judge         smartness: also self-grade with the model under test\n" +
@@ -221,6 +227,11 @@ async function main() {
     const rs = await s.run(ctx);
     results.push(...rs);
     if (rs.length) summary[s.name] = s.summarize(rs);
+    // Every scenario errored: nothing was measured, so don't let the caller read it as a pass.
+    if (rs.length && rs.every((r) => r.error)) {
+      console.log("  every scenario errored");
+      process.exitCode = 1;
+    }
     const sum = Object.entries(summary[s.name] ?? {})
       .filter(([key]) => !key.includes("."))
       .map(([key, v]) => `${key} ${v == null ? "n/a" : Number(v).toFixed(2)}`)

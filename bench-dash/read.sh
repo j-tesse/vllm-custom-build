@@ -51,9 +51,9 @@ except Exception as e:
     print(f"running model unknown: {e}", file=sys.stderr)
 
 # Regroup records into passes. There is no pass id in the data, so a new pass starts when the model,
-# tag or server version changes, the suite order (bench.sh ORDER) doesn't advance, or 2 h go by.
+# tag or server version changes, the suite order (ORDER) doesn't advance, or 2 h go by.
 from datetime import datetime
-# Keep in sync with bench.sh: a suite missing here ranks as 0 and splits its pass in two.
+# Keep in sync with SUITES in bench/run.ts: a suite missing here ranks as 0 and splits its pass in two.
 ORDER = ["conversation", "smartness", "review", "agent", "throughput"]
 when = lambda r: datetime.fromisoformat(r["ts"].replace("Z", "+00:00"))
 rank = lambda r: [ORDER.index(x) for x in r.get("suites", []) if x in ORDER] or [0]
