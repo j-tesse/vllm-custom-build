@@ -51,6 +51,7 @@
   section { border: 1px solid var(--border); border-radius: 12px; padding: 14px; min-width: 0; }
   .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text-2); margin: 4px 0 8px; }
   .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend[hidden] { display: none; }
   .sw { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex: none; }
   svg { display: block; width: 100%; overflow: visible; }
   svg text { fill: var(--text-2); font-size: 11px; }
@@ -71,6 +72,37 @@
          padding: 6px 8px; border-radius: 6px; max-width: 280px; opacity: 0; transition: opacity .08s; z-index: 10; }
   #tip b { font-weight: 600; }
   .note { font-size: 12px; color: var(--warn); margin: 6px 0 0; }
+  .convbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 14px; }
+  .convbar button { font: inherit; font-size: 12px; color: var(--text); background: var(--surface-2); border: 1px solid var(--border);
+                    border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+  .conv { border-top: 1px solid var(--border); }
+  .conv summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; padding: 10px 0; cursor: pointer; font-size: 14px; list-style: none; }
+  .conv summary::-webkit-details-marker { display: none; }
+  .conv summary::before { content: "▸"; color: var(--text-3); width: 10px; margin-right: -6px; }
+  .conv[open] summary::before { content: "▾"; }
+  .conv summary:focus-visible, .convbar button:focus-visible { outline: 2px solid var(--s1); outline-offset: 1px; }
+  .conv summary .t { flex: 1 1 220px; min-width: 0; font-weight: 500; }
+  .conv summary .w { font-size: 12px; color: var(--text-2); display: inline-flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; }
+  .conv .body { padding: 0 0 16px; }
+  .chat { display: flex; flex-direction: column; gap: 8px; }
+  .msg { max-width: min(92%, 680px); padding: 8px 11px; border-radius: 10px; background: var(--surface-2); align-self: flex-start; min-width: 0; }
+  .msg.user { align-self: flex-end; border: 1px solid var(--border); background: transparent; }
+  .who { font-size: 11px; color: var(--text-2); margin-bottom: 2px; }
+  .look { font-size: 13px; line-height: 1.45; color: var(--text-2); margin: 12px 0; }
+  .look b { color: var(--text); font-weight: 600; }
+  .replies { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  @media (min-width: 760px) { .replies.two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+  .reply { background: var(--surface-2); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+  .reply + .reply { margin-top: 8px; }
+  .reply .hd { font-size: 12px; color: var(--text-2); margin-bottom: 6px; line-height: 1.45; overflow-wrap: anywhere; }
+  .reply .hd b { color: var(--text); font-weight: 600; }
+  .md { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+  .md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
+  .md p, .md ul, .md ol { margin: 0 0 8px; } .md ul, .md ol { padding-left: 22px; }
+  .md .h { font-weight: 600; margin: 12px 0 4px; }
+  .md pre { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin: 0 0 8px; font-size: 12px; line-height: 1.45; }
+  .md code { background: var(--surface); } .md pre code { padding: 0; background: none; }
+  .md hr { border: 0; border-top: 1px solid var(--border); margin: 10px 0; }
   .empty { color: var(--text-3); font-size: 13px; font-style: italic; padding: 8px 0; }
 </style>
 </head>
@@ -91,6 +123,14 @@
       <div class="legend" data-legend></div>
       <div id="score"></div>
       <p class="take" id="score-take"></p>
+    </section>
+
+    <section class="wide">
+      <div class="convbar"><h2>Conversations: how does each model reply?</h2><button type="button" id="conv-all" hidden></button></div>
+      <p class="sub">Scripted chats, each followed by the model's next reply. Unscored: read them for tone and judgement. Models never see the "Look for" line.</p>
+      <div class="legend" data-legend></div>
+      <div id="conv"></div>
+      <p class="take" id="conv-take"></p>
     </section>
 
     <section>
@@ -363,6 +403,121 @@
       : "Both benchmarks ran the same case set.";
   }
 
+  // Small Markdown subset for replies. Everything is escaped first, so model output can't inject markup.
+  function inline(s) {
+    return esc(s).split(/(`[^`]+`)/).map(function (p, i) {
+      if (i % 2) return "<code>" + p.slice(1, -1) + "</code>";
+      return p.replace(/\*\*(?=\S)(.+?)\*\*/g, "<b>$1</b>").replace(/(^|[^*\w])\*(?=[^\s*])([^*]+?)\*(?![*\w])/g, "$1<i>$2</i>");
+    }).join("");
+  }
+  function md(src) {
+    var out = "", para = [], list = null, code = null, tbl = [];
+    function flush() {
+      if (para.length) out += "<p>" + para.map(inline).join("<br>") + "</p>";
+      if (tbl.length) out += "<pre>" + esc(tbl.join("\n")) + "</pre>";
+      para = []; tbl = [];
+    }
+    function endList() { if (list) out += "</li></" + list + ">"; list = null; }
+    String(src || "").split("\n").forEach(function (l) {
+      var m;
+      if (code) { if (/^\s*```\s*$/.test(l)) { out += "<pre><code>" + esc(code.join("\n")) + "</code></pre>"; code = null; } else code.push(l); return; }
+      if (/^\s*```/.test(l)) { flush(); endList(); code = []; return; }
+      if (!l.trim()) { flush(); return; }
+      if (/^\s*\|/.test(l)) { if (!tbl.length) { flush(); endList(); } tbl.push(l); return; }
+      if (tbl.length) flush();
+      if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { flush(); endList(); out += "<hr>"; return; }
+      if ((m = l.match(/^#{1,6}\s+(.*)$/))) { flush(); endList(); out += '<div class="h">' + inline(m[1]) + "</div>"; return; }
+      if ((m = l.match(/^(\s*)([-*+]|(\d+)[.)])\s+(.*)$/))) {
+        flush();
+        var kind = m[3] ? "ol" : "ul", depth = Math.min(3, m[1].replace(/\t/g, "    ").length >> 1);
+        if (depth && list) { out += '<div style="padding-left:' + depth * 12 + 'px">' + (m[3] ? m[3] + ". " : "• ") + inline(m[4]) + "</div>"; return; }
+        if (list !== kind) { endList(); out += "<" + kind + (m[3] ? ' start="' + m[3] + '"' : "") + "><li>"; list = kind; } else out += "</li><li>";
+        out += inline(m[4]); return;
+      }
+      if (list && /^\s/.test(l)) { out += "<br>" + inline(l.trim()); return; }
+      endList(); para.push(l);
+    });
+    flush(); endList();
+    if (code) out += "<pre><code>" + esc(code.join("\n")) + "</code></pre>"; // truncated inside a code block
+    return out;
+  }
+
+  // Replies of a benchmark to one conversation. If that run has none, use the same model's latest ones (as
+  // `bench/run.ts --report` does), except when comparing two runs of one model, where that would mislead.
+  function repliesOf(id, sc) {
+    var B = D.conversation.byBench, own = B[id] && B[id].scen[sc];
+    if (own) return { from: id, reps: own };
+    if (BASE && modelOf(BASE) === modelOf(CMP)) return null;
+    var b = D.benches.find(function (x) { return x.model === modelOf(id) && B[x.id] && B[x.id].scen[sc]; });
+    return b ? { from: b.id, reps: B[b.id].scen[sc] } : null;
+  }
+  var convOpen = null; // conversation id -> true; null until first drawn
+  function renderConversations() {
+    var C = D.conversation, host = $("conv"), take = $("conv-take"), all = $("conv-all");
+    var rows = C.scenarios.map(function (sc) {
+      return { sc: sc, sides: PAIR.map(function (id) { return repliesOf(id, sc); }) };
+    }).filter(function (r) { return r.sides.some(Boolean); });
+    all.hidden = !rows.length; take.innerHTML = "";
+    host.closest("section").querySelector(".legend").hidden = !rows.length;
+    if (!rows.length) {
+      host.innerHTML = '<div class="empty">' + (C.scenarios.length ? "Neither selected benchmark has recorded conversations." : "No replies recorded yet.") + "</div>";
+      take.innerHTML = "The next <code>./bench.sh</code> pass records them. For the running model only: <code>node bench/run.ts --suite conversation</code>.";
+      return;
+    }
+    if (!convOpen) { convOpen = {}; convOpen[rows[0].sc] = true; }
+    host.innerHTML = rows.map(function (r) {
+      // Show the newest wording; replies to an older one are labelled.
+      var pi = Math.max.apply(null, r.sides.map(function (s) {
+        return s ? Math.max.apply(null, s.reps.map(function (x) { return x.prompt == null ? -1 : x.prompt; })) : -1;
+      }));
+      var p = C.prompts[pi] || { title: r.sc, probes: "", messages: [] };
+      var words = PAIR.map(function (id, i) {
+        var s = r.sides[i], bad = s && s.reps.some(function (x) { return !x.ok; });
+        var w = s ? median(s.reps.map(function (x) { return x.words; })) : null;
+        return '<span class="w" title="' + esc(name(id)) + '"><i class="sw" style="background:var(' + colorOf[id] + ')"></i>' +
+          (!s ? "not run" : isNum(w) ? fmt(w, 0) + " words" : "failed") + (bad ? " ⚠" : "") + "</span>";
+      }).join("");
+      var chat = p.messages.map(function (m) {
+        return '<div class="msg ' + (m.role === "user" ? "user" : "") + '"><div class="who">' +
+          (m.role === "user" ? "User" : m.role === "system" ? "System" : "Agent (scripted)") + '</div><div class="md">' + md(m.content) + "</div></div>";
+      }).join("");
+      var replies = PAIR.map(function (id, i) {
+        var s = r.sides[i], head = '<i class="sw" style="background:var(' + colorOf[id] + ');margin-right:6px"></i><b>' + esc(name(id)) + "</b>";
+        if (!s) return '<div><div class="reply"><div class="hd">' + head + '</div><div class="empty">not run</div></div></div>';
+        var th = C.byBench[s.from].thinking;
+        return "<div>" + s.reps.map(function (x, k) {
+          var meta = [];
+          if (s.reps.length > 1) meta.push("rep " + (k + 1) + "/" + s.reps.length);
+          if (isNum(x.words)) meta.push(fmt(x.words, 0) + " words");
+          if (isNum(x.reasoningTokens)) meta.push(fmt(x.reasoningTokens, 0) + " reasoning tokens");
+          if (isNum(x.wallSec)) meta.push(fmt(x.wallSec) + " s");
+          if (th) meta.push("thinking " + esc(th));
+          if (s.from !== id) meta.push("from the " + stamp(byId[s.from].ts) + " run");
+          var warn = x.error ? "Request failed: " + x.error : x.truncated ? "✂ Cut off at max_tokens" : "";
+          if (x.prompt != null && x.prompt !== pi) warn += (warn ? ". " : "") + "Answered an older version of this conversation";
+          return '<div class="reply"><div class="hd">' + head + "<br>" + meta.join(" · ") + (warn ? '<div class="note">' + esc(warn) + "</div>" : "") + "</div>" +
+            (x.answer ? '<div class="md">' + md(x.answer) + "</div>" : '<div class="empty">empty reply</div>') + "</div>";
+        }).join("") + "</div>";
+      }).join("");
+      return '<details class="conv" data-sc="' + esc(r.sc) + '"' + (convOpen[r.sc] ? " open" : "") + '><summary><span class="t">' + esc(p.title || r.sc) + "</span>" + words +
+        '</summary><div class="body"><div class="chat">' + chat + "</div>" + (p.probes ? '<p class="look"><b>Look for:</b> ' + inline(p.probes) + "</p>" : "") +
+        '<div class="replies' + (PAIR.length > 1 ? " two" : "") + '">' + replies + "</div></div></details>";
+    }).join("");
+    var items = Array.prototype.slice.call(host.querySelectorAll("details"));
+    function label() { all.textContent = items.every(function (d) { return d.open; }) ? "Collapse all" : "Expand all"; }
+    items.forEach(function (d) { d.addEventListener("toggle", function () { convOpen[d.dataset.sc] = d.open; label(); }); });
+    all.onclick = function () { var open = !items.every(function (d) { return d.open; }); items.forEach(function (d) { d.open = open; }); };
+    label();
+    take.textContent = PAIR.map(function (id, i) {
+      var sides = rows.map(function (r) { return r.sides[i]; }).filter(Boolean);
+      if (!sides.length) return name(id) + " has no recorded conversations.";
+      var reps = [].concat.apply([], sides.map(function (s) { return s.reps; })), bad = reps.filter(function (x) { return !x.ok; }).length;
+      var m = function (k) { return median(reps.map(function (x) { return x[k]; })); };
+      return name(id) + ": " + sides.length + " conversation" + (sides.length > 1 ? "s" : "") + ", median reply " + fmt(m("words"), 0) + " words in " + fmt(m("wallSec")) + " s" +
+        (bad ? "; " + bad + " of " + reps.length + " replies failed, empty or cut off" : "") + ".";
+    }).join(" ");
+  }
+
   function perCase(suite, host, takeHost, tipFn) {
     var S = D.suites[suite] || { scenarios: [] };
     var rows = S.scenarios.filter(function (sc) {
@@ -518,18 +673,21 @@
     var full = D.benches.filter(function (b) { return b.kind === "full"; }).length;
     $("log-sub").textContent = full + " bench.sh passes and " + (D.benches.length - full) + " quick decode checks, newest first. Selected benchmarks are bold. Times are UTC.";
     var html = "<table><thead><tr><th>finished</th><th>model</th><th>tag</th><th>type</th>" +
-      ["smartness", "review F1", "agent", "decode tok/s"].map(function (h) { return '<th class="num">' + h + "</th>"; }).join("") + "</tr></thead><tbody>";
+      ["smartness", "review F1", "agent", "decode tok/s", "conversations"].map(function (h) { return '<th class="num">' + h + "</th>"; }).join("") + "</tr></thead><tbody>";
     D.benches.forEach(function (b) {
       var H = headline(b.id), role = b.id === CMP ? "comparison" : b.id === BASE ? "base" : "";
       html += "<tr" + (role ? ' class="cur"' : "") + "><td>" + esc(String(b.ts).replace("T", " ").slice(0, 16)) + "</td><td>" +
         (role ? '<i class="sw" title="' + role + '" style="background:var(' + colorOf[b.id] + ');margin-right:6px"></i>' : "") + esc(short(b.model)) + "</td><td>" + esc(b.tag || "") +
         "</td><td>" + (b.kind === "full" ? "bench.sh" : "quick") + "</td>" +
-        [pct(H.smart), pct(H.review), pct(H.agent), fmt(H.decode)].map(function (v) { return '<td class="num">' + v + "</td>"; }).join("") + "</tr>";
+        [pct(H.smart), pct(H.review), pct(H.agent), fmt(H.decode), (D.conversation.byBench[b.id] ? Object.keys(D.conversation.byBench[b.id].scen).length : "—")].map(function (v) { return '<td class="num">' + v + "</td>"; }).join("") + "</tr>";
     });
     $("log").innerHTML = html + "</tbody></table>";
   }
 
-  // D.benches is newest first. Defaults: comparison = latest benchmark of the running model (full pass preferred);
+  // A run of only the conversation suite has no numbers to chart, so it is never preferred as a default;
+  // its replies still show up through repliesOf().
+  function scored(b) { return b.kind === "full" && b.suites.some(function (s) { return s !== "conversation"; }); }
+  // D.benches is newest first. Defaults: comparison = latest benchmark of the running model (scored pass preferred);
   // base = latest benchmark of another model, same kind if possible, else an earlier run of the same model.
   function choosePair() {
     var all = D.benches;
@@ -539,15 +697,15 @@
       return null;
     }
     CMP = byId[picked.cmp] ? picked.cmp : first(
-      function (b) { return b.model === D.running && b.kind === "full"; },
+      function (b) { return b.model === D.running && scored(b); },
       function (b) { return b.model === D.running; },
-      function (b) { return b.kind === "full"; },
+      scored,
       function () { return true; });
     var c = byId[CMP];
     BASE = byId[picked.base] && picked.base !== CMP ? picked.base : first(
-      function (b) { return b.model !== c.model && b.kind === c.kind; },
+      function (b) { return b.model !== c.model && b.kind === c.kind && scored(b) === scored(c); },
       function (b) { return b.model !== c.model; },
-      function (b) { return b.id !== CMP && b.kind === c.kind; },
+      function (b) { return b.id !== CMP && b.kind === c.kind && scored(b) === scored(c); },
       function (b) { return b.id !== CMP; });
     PAIR = BASE ? [BASE, CMP] : [CMP];
     colorOf = {}; colorOf[CMP] = "--s1"; if (BASE) colorOf[BASE] = "--s2"; // color follows the role, matching the pickers
@@ -581,6 +739,7 @@
   function render(d) {
     if (!d || !d.benches || !d.benches.length) { $("subtitle").textContent = "No data: read.sh returned nothing usable."; return; }
     D = d;
+    D.conversation = D.conversation || { scenarios: [], prompts: [], byBench: {} };
     choosePair();
     renderPickers();
     var same = BASE && modelOf(BASE) === modelOf(CMP);
@@ -596,7 +755,7 @@
       prefill: any(function (m) { return tpOf(m) && byId[m].kind === "full"; }) };
     vis.score = vis.smart || vis.review || vis.agent;
     for (var k in vis) $(k).closest("section").hidden = !vis[k];
-    legends(); renderTiles(); renderScorecard(); renderSmart(); renderReview(); renderAgent(); renderThroughput(); renderQuick(); renderLog();
+    legends(); renderTiles(); renderScorecard(); renderConversations(); renderSmart(); renderReview(); renderAgent(); renderThroughput(); renderQuick(); renderLog();
   }
 
   var last;

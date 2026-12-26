@@ -3,6 +3,7 @@
  * per-scenario results (not only `summary`), so older runs re-render when the
  * report gains columns.
  */
+import { indent, type ConversationDetails } from "../suites/conversation.ts";
 import { scenarioName } from "../suites/throughput.ts";
 import { formatLocalTs, loadRecords, RESULTS_FILE, type RunRecord, type ScenarioResult } from "./record.ts";
 import { mean, medianOf } from "./stats.ts";
@@ -116,7 +117,56 @@ function agentReport(runs: RunRecord[]): void {
   );
 }
 
+function conversationReport(runs: RunRecord[]): void {
+  const ids = [...new Set(runs.flatMap((r) => of(r, "conversation").map((x) => x.scenario)))].sort();
+  console.log("unscored; words per reply (✂ = truncated or empty). Read the replies with: --report --suite conversation\n");
+  console.log(`conversations: ${ids.map((t, i) => `${i + 1}=${t}`).join("  ")}\n`);
+  table(
+    ["when (local)", "tag", "model", ...ids.map((_, i) => String(i + 1)), "reason tok", "wall s"],
+    runs.map((r) => {
+      const res = of(r, "conversation");
+      const cell = (id: string) => {
+        const rs = res.filter((x) => x.scenario === id);
+        return rs.length ? f(medianOf(rs, (x) => x.metrics.words), 0) + (rs.some((x) => !x.ok) ? "✂" : "") : "-";
+      };
+      return [...runCols(r), ...ids.map(cell), f(medianOf(res, (x) => x.metrics.reasoningTokens), 0),
+        f(medianOf(res, (x) => x.metrics.wallSec))];
+    }),
+  );
+}
+
+/** Every conversation with each model's latest reply under it. */
+function conversationReplies(runs: RunRecord[]): void {
+  const latest = new Map<string, { run: RunRecord; reps: ScenarioResult[] }>();
+  const ids = new Set<string>();
+  for (const run of runs)
+    for (const x of of(run, "conversation")) {
+      ids.add(x.scenario);
+      const key = `${x.scenario}\n${run.model}`;
+      const cur = latest.get(key);
+      if (cur?.run === run) cur.reps.push(x);
+      else latest.set(key, { run, reps: [x] });
+    }
+  for (const id of [...ids].sort()) {
+    const entries = [...latest].filter(([key]) => key.startsWith(`${id}\n`)).map(([, v]) => v);
+    // Show the newest wording; a reply to an older one is labelled, since it answered something else.
+    const newest = entries.reduce((a, b) => (b.run.ts > a.run.ts ? b : a)).reps[0].details as ConversationDetails;
+    const asked = JSON.stringify(newest.messages);
+    console.log(`\n${"=".repeat(80)}\n${id}: ${newest.title}\nLook for: ${newest.probes}\n`);
+    for (const m of newest.messages) console.log(indent(`${m.role}: ${m.content}`, "  | "));
+    for (const { run, reps } of entries)
+      for (const x of reps) {
+        const d = x.details as ConversationDetails;
+        console.log(`\n--- ${run.model}  ${run.tag ?? ""}  ${formatLocalTs(run.ts)}  ${x.metrics.words} words` +
+          (reps.length > 1 ? `  rep ${x.rep}` : "") + (x.ok ? "" : "  (TRUNCATED or empty)") +
+          (JSON.stringify(d.messages) === asked ? "" : "  (answered an older version of this conversation)") +
+          `\n${indent(d.answer || "(empty reply)")}`);
+      }
+  }
+}
+
 const REPORTS: Record<string, (runs: RunRecord[]) => void> = {
+  conversation: conversationReport,
   throughput: throughputReport,
   smartness: smartnessReport,
   review: reviewReport,
@@ -135,5 +185,7 @@ export function report(suites: string[], model: string | null): void {
     if (!runs.length) continue;
     console.log(`\n=== ${s} ===`);
     REPORTS[s]?.(runs);
+    // Full replies would drown the other tables, so only when asked for alone.
+    if (s === "conversation" && suites.length === 1) conversationReplies(runs);
   }
 }

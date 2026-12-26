@@ -46,15 +46,17 @@ node bench/run.ts --selftest > /tmp/bench-selftest.$$ 2>&1 \
   || { cat /tmp/bench-selftest.$$; rm -f /tmp/bench-selftest.$$; echo "selftest failed — fix the cases first" >&2; exit 1; }
 rm -f /tmp/bench-selftest.$$
 
-# suite → its extra options. Order: cheap correctness suites first, so a broken
+# suite → its extra options. Order: conversations (unscored, absorb first-request
+# overhead), then cheap correctness suites first, so a broken
 # model fails fast; the long throughput sweep last.
 declare -A OPTS=(
+  [conversation]=""
   [smartness]="--judge"
   [review]="--thinking low"
   [agent]=""
   [throughput]=""
 )
-ORDER=(smartness review agent throughput)
+ORDER=(conversation smartness review agent throughput)
 
 FAILED=()
 for s in "${ORDER[@]}"; do

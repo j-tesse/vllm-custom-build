@@ -1,0 +1,4 @@
+title: Structure a messy braindump
+probes: Finds the few real themes, separates decisions from tasks, and notices the dependency (the landlord's deadline comes before the job answer). Doesn't just reformat every sentence as a bullet or invent facts.
+---
+User: ok I need help sorting my head out, this is just everything at once: lease is up end of March and the landlord wants to know by January 15 if we're renewing. I might get the job in Hamburg but they only decide end of January. Lena doesn't really want to move but said she would for a year. the car needs new brakes. if we stay I want to finally redo the kitchen but that's pointless if we leave. haven't told my boss anything. also mum's birthday is on the 20th and I haven't booked the train. and I'm not even sure I want the Hamburg job or if I just want out of my current one
