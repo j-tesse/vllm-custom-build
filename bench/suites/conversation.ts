@@ -26,7 +26,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chat } from "../lib/chat.ts";
-import type { ScenarioResult } from "../lib/record.ts";
+import type { Metrics, ScenarioResult } from "../lib/record.ts";
 import { medianOf } from "../lib/stats.ts";
 import { matches, type Suite } from "./types.ts";
 
@@ -85,10 +85,21 @@ export function loadConversation(id: string): Conversation {
   return parseConversation(id, readFileSync(join(CASES_DIR, `${id}.md`), "utf8"));
 }
 
+/**
+ * Completion tokens that weren't reasoning. A subtraction, so the two add up to
+ * completionTokens; it includes the few control tokens around the reply. Also
+ * derives the count for runs saved before the metric was stored.
+ */
+export function responseTokens(m: Metrics): number | null {
+  if (m.responseTokens != null) return m.responseTokens;
+  return m.completionTokens == null || m.reasoningTokens == null ? null : Math.max(0, m.completionTokens - m.reasoningTokens);
+}
+
 export const indent = (s: string, pad = "    ") => s.split("\n").map((l) => (l ? pad + l : l)).join("\n");
 
 export const conversation: Suite = {
   name: "conversation",
+  defaultEffort: "medium",
 
   async run(ctx) {
     const reps = ctx.args.reps > 0 ? ctx.args.reps : 1;
@@ -100,21 +111,23 @@ export const conversation: Suite = {
           const c = loadConversation(id);
           const r = await chat({
             host: ctx.host, model: ctx.model, greedy: !ctx.isDiffusion, maxTokens: 8192, messages: c.messages,
-            extra: ctx.args.thinking ? { reasoning_effort: ctx.args.thinking } : undefined,
+            extra: ctx.effort ? { reasoning_effort: ctx.effort } : undefined,
           });
           const answer = r.content.trim();
           const words = answer ? answer.split(/\s+/).length : 0;
           const details: ConversationDetails = {
             title: c.title, probes: c.probes, messages: c.messages, answer, reasoning: r.reasoning, finishReason: r.finishReason,
           };
+          const replyTokens = responseTokens({ completionTokens: r.completionTokens, reasoningTokens: r.reasoningTokens });
           out.push({
             ...base, ok: !!answer && r.finishReason !== "length", details,
             metrics: {
-              words, reasoningTokens: r.reasoningTokens, completionTokens: r.completionTokens, ttfc: r.ttfc, wallSec: r.total,
+              words, reasoningTokens: r.reasoningTokens, responseTokens: replyTokens, completionTokens: r.completionTokens,
+              ttfc: r.ttfc, wallSec: r.total,
             },
           });
           ctx.log(
-            `\n  ${id}  rep ${rep}  ${words} words  ${r.reasoningTokens ?? "?"} reasoning tok  ${r.total.toFixed(1)}s` +
+            `\n  ${id}  rep ${rep}  ${words} words  ${r.reasoningTokens ?? "?"} reasoning + ${replyTokens ?? "?"} response tok  ${r.total.toFixed(1)}s` +
             (r.finishReason === "length" ? "  (TRUNCATED at max_tokens)" : "") + `\n${indent(answer || "(empty reply)")}`,
           );
         } catch (e) {
@@ -131,6 +144,7 @@ export const conversation: Suite = {
       replies: ok.filter((r) => r.ok).length,
       words: medianOf(ok, (r) => r.metrics.words),
       reasoningTokens: medianOf(ok, (r) => r.metrics.reasoningTokens),
+      responseTokens: medianOf(ok, (r) => responseTokens(r.metrics)),
       wallSec: medianOf(ok, (r) => r.metrics.wallSec),
     };
   },

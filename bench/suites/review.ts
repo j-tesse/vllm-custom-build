@@ -208,6 +208,9 @@ export function flagEverythingAnswer(c: ReviewCase): string {
 
 export const review: Suite = {
   name: "review",
+  // Not medium like the others: Inkling 2 Mini overthinks the hard C case into
+  // truncation at its own default, and the saved history is at low.
+  defaultEffort: "low",
 
   async run(ctx) {
     const reps = ctx.args.reps > 0 ? ctx.args.reps : 1;
@@ -219,7 +222,7 @@ export const review: Suite = {
         try {
           const r = await chat({
             host: ctx.host, model: ctx.model, greedy: !ctx.isDiffusion, maxTokens: REVIEW_MAX_TOKENS,
-            extra: ctx.args.thinking ? { reasoning_effort: ctx.args.thinking } : undefined,
+            extra: ctx.effort ? { reasoning_effort: ctx.effort } : undefined,
             messages: [{ role: "user", content: `${TASK}\n\n${c.diff}` }],
           });
           const parsed = parseFindings(r.content);

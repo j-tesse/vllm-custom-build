@@ -542,6 +542,11 @@ function vllm() {
       DOCKER_NAME="vllm_qwen_3_8_qat"
       DOCKER_IMAGE="vllm-custom:latest"
       CPU_OFFLOAD=0
+      # 0.974 since b31 (2026-12-26), all configs that sat at the ceiling. vLLM
+      # #72893 creates the dedicated CUDA stream at the top of init_device, so its
+      # 68 MiB moved from after the startup snapshot to before it (measured: b29
+      # 31,404 MiB free at the check, b31 31,336). Same physical footprint. Max
+      # bootable is now ~0.975 (2 MiB slack); 0.976 crash-loops. Before that:
       # 0.976 since b28 (2026-11-26) == the old 0.982, same physical footprint.
       # The "0.982"/"0.983" figures in the notes below are on the OLD scale (subtract
       # 0.006). Reason: vLLM #61044 now creates cuBLAS handles (~0.19 GiB) BEFORE the
@@ -550,12 +555,12 @@ function vllm() {
       # 31.38 GiB free, so 0.982 dies instantly ("Free memory ... on startup is less
       # than desired"). Max bootable is ~0.977. This assumes the Dockerfile's
       # TORCH_DIST_USE_NCCL2=0; without it, eager NCCL comms take another ~3 GiB.
-      GPU_MEM_UTIL=0.976
+      GPU_MEM_UTIL=0.974
       EXTRA=(--enable-prefix-caching --kv-cache-dtype bfloat16 --max-num-seqs 2 --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser qwen3 --chat-template /etc/vllm/chat-templates/qwen3_8-patched.jinja --speculative-config '{"method":"mtp","num_speculative_tokens":4}')
       ;;
     1c)
       # Same as option 1 but with maximized context (228K of the 256K native).
-      # Native MTP + 0.976 util ceiling as in option 1 (see notes there).
+      # Native MTP + 0.974 util ceiling as in option 1 (see notes there).
       MODEL_ID="unsloth/Qwen3.8-27B-NVFP4"
       QUANTIZATION="compressed-tensors"
       CONTEXT_SIZE=228000
@@ -563,7 +568,7 @@ function vllm() {
       DOCKER_NAME="vllm_qwen_3_8_228k"
       DOCKER_IMAGE="vllm-custom:latest"
       CPU_OFFLOAD=0
-      GPU_MEM_UTIL=0.976
+      GPU_MEM_UTIL=0.974
       EXTRA=(--enable-prefix-caching --kv-cache-dtype fp8 --max-num-seqs 2 --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser qwen3 --speculative-config '{"method":"mtp","num_speculative_tokens":4}')
       ;;
     1k)
@@ -617,7 +622,7 @@ function vllm() {
       DOCKER_NAME="vllm_qwen_3_8_bf16kv"
       DOCKER_IMAGE="vllm-custom:latest"
       CPU_OFFLOAD=0
-      GPU_MEM_UTIL=0.976
+      GPU_MEM_UTIL=0.974
       EXTRA=(--enable-prefix-caching --kv-cache-dtype bfloat16 --max-num-seqs 2 --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser qwen3 --speculative-config '{"method":"mtp","num_speculative_tokens":4}')
       ;;
     2)
@@ -879,6 +884,9 @@ function vllm() {
       # 0 OOM / 0 restarts, 88k RAM reload 0.5s. 1600 also passed but peaked at
       # 32,032 MiB with only 107 MiB left (b29's non-KV footprint is ~350 MiB
       # above b26's), so it was trimmed 70 blocks to restore b26's margin.
+      # RE-VALIDATED on b31 (2026-12-26), still 1530 blocks, util 0.974: 96,361
+      # tokens, idle 30,564 MiB, stress peak 31,620 MiB, 519 MiB free after, 0 OOM /
+      # 0 restarts, needle exact on all sends, 86k RAM reload 0.3s.
       # (2026-09-10: replaced the old nvidia/Gemma-4-31B-IT-NVFP4 CPU_OFFLOAD=4
       # config, whose weights barely fit the card — recover it from git history.)
       #
@@ -992,7 +1000,7 @@ function vllm() {
       DOCKER_NAME="vllm_gemma4-31b-nvfp4-mtp-ram"
       DOCKER_IMAGE="vllm-custom:latest"
       CPU_OFFLOAD=0
-      GPU_MEM_UTIL=0.976
+      GPU_MEM_UTIL=0.974
       ENV_ARGS=(--ulimit memlock=-1:-1)
       EXTRA=(--enable-prefix-caching --kv-cache-dtype fp8 --max-num-batched-tokens 4096 --max-num-seqs 6 --enable-auto-tool-choice --tool-call-parser gemma4 --reasoning-parser gemma4 --chat-template /etc/vllm/chat-templates/gemma4-force-think.jinja --speculative-config '{"method":"mtp","model":"google/gemma-4-31B-it-assistant","num_speculative_tokens":5}' --kernel-config '{"enable_flashinfer_autotune":false}' --num-gpu-blocks-override 1530 --kv-transfer-config '{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":25769803776}}')
       ;;
@@ -1106,7 +1114,7 @@ function vllm() {
       DOCKER_NAME="vllm_gemma4-31b-nvfp4-mtp"
       DOCKER_IMAGE="vllm-custom:latest"
       CPU_OFFLOAD=0
-      GPU_MEM_UTIL=0.976
+      GPU_MEM_UTIL=0.974
       ENV_ARGS=(--env "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True")
       EXTRA=(--enable-prefix-caching --kv-cache-dtype fp8 --max-num-batched-tokens 4096 --max-num-seqs 2 --enable-auto-tool-choice --tool-call-parser gemma4 --reasoning-parser gemma4 --chat-template /etc/vllm/chat-templates/gemma4-force-think.jinja --speculative-config '{"method":"mtp","model":"google/gemma-4-31B-it-assistant","num_speculative_tokens":4}' --kernel-config '{"enable_flashinfer_autotune":false}' --num-gpu-blocks-override 1625)
       ;;
@@ -1129,7 +1137,7 @@ function vllm() {
       DOCKER_NAME="vllm_gemma4-31b-nvfp4-mtp-hc"
       DOCKER_IMAGE="vllm-custom:latest"
       CPU_OFFLOAD=0
-      GPU_MEM_UTIL=0.976
+      GPU_MEM_UTIL=0.974
       EXTRA=(--enable-prefix-caching --kv-cache-dtype fp8 --max-num-batched-tokens 2560 --max-num-seqs 1 --enable-auto-tool-choice --tool-call-parser gemma4 --reasoning-parser gemma4 --chat-template /etc/vllm/chat-templates/gemma4-force-think.jinja --speculative-config '{"method":"mtp","model":"google/gemma-4-31B-it-assistant","num_speculative_tokens":4}')
       ;;
     4f)
@@ -1144,7 +1152,7 @@ function vllm() {
       DOCKER_NAME="vllm_gemma4-31b-nvfp4-mtp-fp4kv"
       DOCKER_IMAGE="vllm-custom:latest"
       CPU_OFFLOAD=0
-      GPU_MEM_UTIL=0.977
+      GPU_MEM_UTIL=0.974
       EXTRA=(--enable-prefix-caching --kv-cache-dtype nvfp4 --kv-cache-dtype-skip-layers sliding_window --max-num-batched-tokens 4096 --max-num-seqs 2 --enable-auto-tool-choice --tool-call-parser gemma4 --reasoning-parser gemma4 --chat-template /etc/vllm/chat-templates/gemma4-force-think.jinja --speculative-config '{"method":"mtp","model":"google/gemma-4-31B-it-assistant","num_speculative_tokens":1}')
       ;;
     5)

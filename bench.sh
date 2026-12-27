@@ -12,9 +12,8 @@
 #   ./bench.sh -- --no-save    # everything after -- goes to every bench/run.ts call
 #
 # Why one bench/run.ts call per suite instead of `--suite all`: suites need
-# different options. The review suite gets `--thinking low` (Inkling 2 Mini
-# overthinks the hard C case into truncation at default effort, so its scores
-# are only comparable at a fixed effort). Smartness gets `--judge`. Each suite
+# different options (smartness gets `--judge`). Reasoning effort is each suite's
+# own default in bench/run.ts; `-- --thinking L` overrides it everywhere. Each suite
 # therefore saves its own record, all with the same tag; `--report` groups
 # them per suite, so that is fine.
 #
@@ -63,7 +62,6 @@ rm -f /tmp/bench-selftest.$$
 # This only holds the options a suite needs beyond the defaults.
 declare -A OPTS=(
   [smartness]="--judge"
-  [review]="--thinking low"
 )
 
 LOG=$(mktemp)

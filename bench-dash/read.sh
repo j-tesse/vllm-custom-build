@@ -74,6 +74,8 @@ for rs in passes:
         for x in r.get("suites", []): latest[(bid, x)] = r
     benches.append({"id": bid, "kind": "full", "model": rs[0]["model"], "ts": rs[-1]["ts"], "tag": rs[0].get("tag"),
                     "serverVersion": rs[0].get("serverVersion"),
+                    # levels that render the same prompt are grouped (bench/lib/effort.ts); None = not recorded or not probeable
+                    "levels": next((r["reasoningLevels"] for r in reversed(rs) if r.get("reasoningLevels")), None),
                     "suites": [x for r in rs for x in r.get("suites", [])]})
 for q in quick:
     q["_id"] = f'quick|{q.get("model")}|{q.get("ts")}'
@@ -81,6 +83,11 @@ for q in quick:
                     "serverVersion": q.get("serverVersion"), "suites": ["quick decode"]})
 benches.sort(key=lambda b: b["ts"], reverse=True)
 ids = [b["id"] for b in benches if b["kind"] == "full"]
+
+# reasoning effort sent; "" = the model's own default. Mirrors effortOf() in bench/lib/record.ts
+def effort_of(r, suite):
+    if r.get("effort") is not None: return r["effort"].get(suite) or ""
+    return (r.get("args") or {}).get("thinking") or "" if suite in ("conversation", "review", "agent") else ""
 
 def scen_rows(r, suite):
     g = defaultdict(list)
@@ -115,7 +122,7 @@ for s in ["smartness", "review", "agent"]:
                            hiddenPassed=M("hiddenPassed"), hiddenTotal=M("hiddenTotal"))
             scen[name] = row
         by_bench[m] = {"ts": r["ts"], "tag": r.get("tag"),
-                       "thinking": (r.get("args") or {}).get("thinking") or "",
+                       "thinking": effort_of(r, s),
                        "summary": (r.get("summary") or {}).get(s), "scen": scen}
     suites[s] = {"scenarios": sorted(scen_names), "byBench": by_bench}
 
@@ -141,12 +148,14 @@ for m in reversed(ids):  # oldest first: a higher prompt index is a newer wordin
                     conv["prompts"].append({"scenario": name, "messages": d["messages"]})
                 p = prompt_idx[key]
                 conv["prompts"][p].update(title=d.get("title"), probes=d.get("probes"))
+            rt, ct, resp = M.get("reasoningTokens"), M.get("completionTokens"), M.get("responseTokens")
+            if resp is None and rt is not None and ct is not None: resp = max(0, ct - rt)  # runs saved before it was stored
             rows.append({"prompt": p, "answer": d.get("answer") or "", "error": x.get("error"), "ok": bool(x.get("ok")),
                          "truncated": d.get("finishReason") == "length", "words": M.get("words"),
-                         "reasoningTokens": M.get("reasoningTokens"), "wallSec": M.get("wallSec")})
+                         "reasoningTokens": rt, "responseTokens": resp, "wallSec": M.get("wallSec")})
         scen[name] = rows
     conv["byBench"][m] = {"ts": r["ts"], "tag": r.get("tag"),
-                          "thinking": (r.get("args") or {}).get("thinking") or "", "scen": scen}
+                          "thinking": effort_of(r, "conversation"), "scen": scen}
 conv["scenarios"].sort()
 
 # throughput: medians per scenario

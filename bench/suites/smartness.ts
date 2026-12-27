@@ -148,17 +148,19 @@ export function scoreRubric(c: SmartCase, answer: string): RubricResult {
 
 export const smartness: Suite = {
   name: "smartness",
+  defaultEffort: "medium",
 
   async run(ctx) {
     const reps = ctx.args.reps > 0 ? ctx.args.reps : 1;
     const cases = loadCases().filter((c) => matches(ctx.args.filter, c.id));
     const out: ScenarioResult[] = [];
+    const extra = ctx.effort ? { reasoning_effort: ctx.effort } : undefined;
     for (const c of cases)
       for (let rep = 0; rep < reps; rep++) {
         const base: ScenarioResult = { suite: "smartness", scenario: c.id, rep, ok: null, score: null, metrics: {} };
         try {
           const r = await chat({
-            host: ctx.host, model: ctx.model, greedy: !ctx.isDiffusion, maxTokens: 8192,
+            host: ctx.host, model: ctx.model, greedy: !ctx.isDiffusion, maxTokens: 8192, extra,
             messages: [{ role: "user", content: `${c.task}\n\n${c.input}` }],
           });
           const answer = r.content;
@@ -181,7 +183,7 @@ export const smartness: Suite = {
               ? `WHY:\n${c.reference_answer}\n\nCOMMIT MESSAGE:\n${c.reference_commit}`
               : c.reference_answer;
             const v = await selfJudge({
-              host: ctx.host, model: ctx.model, greedy: !ctx.isDiffusion,
+              host: ctx.host, model: ctx.model, greedy: !ctx.isDiffusion, extra,
               task: c.task, input: c.input, reference, checklist: c.judgeChecklist, answer,
             });
             m.judgeScore = v.score;

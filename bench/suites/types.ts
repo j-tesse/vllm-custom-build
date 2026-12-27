@@ -9,8 +9,8 @@ export interface Args {
   /** Substring filter on scenario names. */
   filter: string | null;
   judge: boolean;
-  /** pi --thinking level for the agent suite; reasoning_effort for review and conversation. */
-  thinking: string;
+  /** --thinking as given; null = each suite's defaultEffort. Suites read ctx.effort instead. */
+  thinking: string | null;
   save: boolean;
   report: boolean;
   selftest: boolean;
@@ -27,6 +27,8 @@ export interface Ctx {
   maxModelLen: number | null;
   isDiffusion: boolean;
   args: Args;
+  /** Reasoning effort for the current suite, already resolved; "" = send none. */
+  effort: string;
   log: (...a: unknown[]) => void;
 }
 
@@ -37,6 +39,8 @@ export interface Ctx {
  */
 export interface Suite {
   name: string;
+  /** Effort when --thinking isn't given. Omit to send none. */
+  defaultEffort?: string;
   run(ctx: Ctx): Promise<ScenarioResult[]>;
   summarize(results: ScenarioResult[]): Metrics;
 }

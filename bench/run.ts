@@ -27,6 +27,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { describeLevels, groupLevels, probeLevels, resolveEffort } from "./lib/effort.ts";
 import { report } from "./lib/report.ts";
 import { RESULTS_FILE, saveRecord, type RunRecord, type ScenarioResult } from "./lib/record.ts";
 import { detectDiffusion, detectModel, detectServerVersion } from "./lib/server.ts";
@@ -49,7 +50,7 @@ const SUITES: Suite[] = [conversation, smartness, review, agent, throughput];
 function parseArgs(argv: string[]): Args {
   const a: Args = {
     host: "localhost:8000", model: null, tag: null, suites: SUITES.map((s) => s.name), reps: 0,
-    filter: null, judge: false, thinking: "", save: true, report: false, selftest: false, taskTimeout: 300, keep: false,
+    filter: null, judge: false, thinking: null, save: true, report: false, selftest: false, taskTimeout: 300, keep: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const x = argv[i];
@@ -82,8 +83,10 @@ function parseArgs(argv: string[]): Args {
         "  --reps N        repetitions per scenario (default: throughput 3, others 1)\n" +
         "  --filter S      only scenarios/cases/tasks whose name contains S\n" +
         "  --judge         smartness: also self-grade with the model under test\n" +
-        "  --thinking L    agent: pi --thinking level (default: pi's own setting);\n" +
-        "                  review, conversation: request reasoning_effort (default: server's)\n" +
+        "  --thinking L    reasoning effort: " +
+        SUITES.map((s) => `${s.name} ${s.defaultEffort ?? "-"}`).join(", ") + "\n" +
+        "                  unless given; `default` sends none (the model's own default).\n" +
+        "                  agent passes it to pi (unset: pi's own setting); throughput ignores it\n" +
         "  --keep          agent: leave fixture dirs in tmp (paths are logged)\n" +
         "  --report        print saved history (--suite / --model narrow it);\n" +
         "                  with --suite conversation alone, also prints the replies\n" +
@@ -173,6 +176,14 @@ async function selftest(): Promise<boolean> {
     try { parseConversation("selftest", text); } catch { rejected = true; }
     say(rejected, `conversation parser rejects ${what}`);
   }
+  // Effort probe against fake templates: aliases group, a rejecting template is reported, no default = unknown.
+  const probed = await groupLevels(async (l) => (l === "high" ? null : ["default", "none"].includes(l) ? "off" : "on"));
+  say(JSON.stringify(probed) === '{"groups":[["default","none"],["minimal","low","medium","xhigh","max"]],"unsupported":["high"]}',
+    `effort probe groups levels: ${describeLevels(probed)}`);
+  say((await groupLevels(async () => null)) === null, "effort probe: unrenderable default is unknown");
+  say(resolveEffort(null, "high", probed) === "" && resolveEffort("high", "low", probed) === "high" &&
+    resolveEffort(null, "medium", null) === "medium" && resolveEffort("default", "medium", probed) === "",
+  "effort: rejected suite default is dropped, explicit --thinking wins, `default` sends none");
   // Review: metadata must point at the planted lines, and the scorer must reward
   // exactly the right answer and punish both silence and flag-everything.
   const scoreOf = (c: Parameters<typeof scoreFindings>[0], answer: string) => {
@@ -210,7 +221,8 @@ async function main() {
   const info = await detectModel(args.host, args.model);
   const serverVersion = await detectServerVersion(args.host);
   const isDiffusion = await detectDiffusion(args.host);
-  const ctx: Ctx = {
+  const reasoningLevels = await probeLevels(args.host, info.id);
+  const ctx: Omit<Ctx, "effort"> = {
     host: args.host, model: info.id, serverVersion, maxModelLen: info.maxModelLen, isDiffusion, args,
     log: (...m) => console.log(...m),
   };
@@ -219,12 +231,21 @@ async function main() {
     (isDiffusion ? "  [diffusion: no temperature, decode n/a]" : ""),
   );
 
+  console.log(`reasoning levels (= same prompt): ${describeLevels(reasoningLevels)}`);
+  if (args.thinking && reasoningLevels?.unsupported.includes(args.thinking))
+    console.log(`warning: this model rejects --thinking ${args.thinking}; requests will fail`);
+
   const results: ScenarioResult[] = [];
+  const effort: Record<string, string> = {};
   const summary: RunRecord["summary"] = {};
   for (const s of SUITES.filter((s) => args.suites.includes(s.name))) {
-    console.log(`\n=== ${s.name} ===`);
+    // Throughput pins the decode length and never sends an effort; don't record one it didn't use.
+    effort[s.name] = s === throughput ? "" : resolveEffort(args.thinking, s.defaultEffort, reasoningLevels);
+    console.log(`\n=== ${s.name} ===${s === throughput ? "" : `  effort: ${effort[s.name] || "default"}`}`);
+    if (args.thinking === null && s.defaultEffort && !effort[s.name])
+      console.log(`  this model rejects effort ${s.defaultEffort}; using its own default`);
     const t0 = performance.now();
-    const rs = await s.run(ctx);
+    const rs = await s.run({ ...ctx, effort: effort[s.name] });
     results.push(...rs);
     if (rs.length) summary[s.name] = s.summarize(rs);
     // Every scenario errored: nothing was measured, so don't let the caller read it as a pass.
@@ -243,7 +264,7 @@ async function main() {
     const { save: _s, report: _r, selftest: _t, ...kept } = args;
     saveRecord({
       schema: 1, ts: new Date().toISOString(), tag: args.tag, host: args.host, model: info.id, serverVersion,
-      suites: args.suites, args: kept, results, summary,
+      suites: args.suites, args: kept, effort, reasoningLevels, results, summary,
     });
     console.log(`\nAppended to ${RESULTS_FILE}  (--report to compare runs)`);
   }

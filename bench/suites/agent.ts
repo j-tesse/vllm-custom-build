@@ -115,7 +115,7 @@ function piArgs(ctx: Ctx, prompt: string): string[] {
     "--no-context-files", "--no-skills", "--no-extensions", "--no-mcp", "--no-prompt-templates",
     "--no-approve", "--offline",
   ];
-  if (ctx.args.thinking) a.push("--thinking", ctx.args.thinking);
+  if (ctx.effort) a.push("--thinking", ctx.effort === "none" ? "off" : ctx.effort); // pi's name for it
   a.push(prompt);
   return a;
 }

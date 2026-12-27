@@ -29,6 +29,13 @@ export interface ScenarioResult {
   error?: string;
 }
 
+/** What lib/effort.ts found: levels in one group render the same prompt, so they are the same to the model. */
+export interface ReasoningLevels {
+  groups: string[][];
+  /** Levels the chat template rejects (HTTP 400). */
+  unsupported: string[];
+}
+
 export interface RunRecord {
   schema: 1;
   ts: string;
@@ -38,9 +45,22 @@ export interface RunRecord {
   serverVersion: string | null;
   suites: string[];
   args: Record<string, unknown>;
+  /**
+   * suite → reasoning effort sent, "" = none (model's own default). Older records
+   * lack it; read those with effortOf().
+   */
+  effort?: Record<string, string>;
+  /** null = couldn't be probed. Missing in older records. */
+  reasoningLevels?: ReasoningLevels | null;
   results: ScenarioResult[];
   /** suite → aggregate metrics, computed by each suite's summarize(). */
   summary: Record<string, Metrics>;
+}
+
+/** Before `effort` existed, only these suites honoured args.thinking; the others ignored it. */
+export function effortOf(r: RunRecord, suite: string): string {
+  if (r.effort) return r.effort[suite] ?? "";
+  return ["conversation", "review", "agent"].includes(suite) ? String(r.args?.thinking ?? "") : "";
 }
 
 export function saveRecord(rec: RunRecord): void {
