@@ -17,6 +17,7 @@
 #   3  DiffusionGemma-26B-A4B FP8   (20k ctx, block diffusion; '3n' = NVFP4)
 #   4  Gemma-4-31B-IT-NVFP4       (RedHatAI+MTP, 90k ctx + 24GB RAM KV tier; '4m' 105k no RAM tier, '4f' fp4 KV, '4mc' turbo text)
 #   5  Nemotron-3.5-Lightning-30B-A3B-NVFP4 (Mamba/MoE hybrid, native MTP)
+#   6  Muse-Glimmer-1.5-30B-NVFP4 (Meta dense VLM, QAD, DFlash2 spec-decode)
 #
 # Control verbs are WORDS, never numbers. The old numeric 5/6/7 (logs/test/stop)
 # were retired when Nemotron took slot 5 — a digit now always means "start a
@@ -311,6 +312,7 @@ function rec_config_for_container() {
     vllm_gemma4-31b-nvfp4-mtp-hc) echo "4mc" ;;
     vllm_gemma4-31b-nvfp4-mtp-fp4kv) echo "4f" ;;
     vllm_nemotron35_lightning_30b_a3b) echo "5" ;;
+    vllm_muse_glimmer_15)        echo "6" ;;
     *) return 1 ;;
   esac
 }
@@ -411,13 +413,17 @@ function vllm() {
     echo -e "   ${GRAY}256k context | fp8 KV cache | native MTP spec-decode${RESET}"
     echo -e "   ${GRAY}NVIDIA Mamba-2/MoE hybrid, 3B active of 30B (text-only)${RESET}"
     echo ""
+    echo -e "${BOLD}6)${RESET} ${CYAN}Muse-Glimmer-1.5-30B-NVFP4 (Meta)${RESET}"
+    echo -e "   ${GRAY}524k context (1.21x) | bf16 KV | DFlash2 spec-decode (15 tokens)${RESET}"
+    echo -e "   ${GRAY}Dense 30B, multimodal, reasoning + tools (effort defaults to xhigh)${RESET}"
+    echo ""
     echo -e "${BOLD}l)${RESET} ${YELLOW}Show live logs of running container${RESET}"
     echo ""
     echo -e "${BOLD}t)${RESET} ${GREEN}Test inference with running model${RESET}"
     echo ""
     echo -e "${BOLD}s)${RESET} ${RED}Stop all running vLLM containers${RESET}"
     echo ""
-    echo -ne "${BOLD}Select model (1-5) or action (l/t/s):${RESET} "
+    echo -ne "${BOLD}Select model (1-6) or action (l/t/s):${RESET} "
     read model_choice
   fi
 
@@ -1242,6 +1248,52 @@ function vllm() {
       CPU_OFFLOAD=0
       GPU_MEM_UTIL=0.95
       EXTRA=(--enable-prefix-caching --kv-cache-dtype fp8 --mamba-backend flashinfer --mamba-cache-mode align --moe-backend marlin --max-num-batched-tokens 4096 --max-num-seqs 2 --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser nemotron_v3 --speculative-config '{"method":"mtp","num_speculative_tokens":3,"moe_backend":"triton"}')
+      ;;
+    6)
+      # Meta Muse Glimmer 1.5: dense 29.6B VLM (incl. 1.8B ViT), 52 layers =
+      # [3x sliding 2048, 1x global], 2 KV heads x 128, 1M native ctx. Official
+      # QAD NVFP4 (17.4 GB) + its DFlash2 drafter (1.9 GB). Needs b30+ (#75696).
+      #
+      # Flags follow upstream's verified RTX 5090 recipe
+      # (vllm/recipes/models/meta-models/Muse-Glimmer-1.5-30B.yaml):
+      # --quantization modelopt_mixed: quant_algo is MIXED_PRECISION (NVFP4 LLM,
+      #   NVFP4/MXFP8 ViT). modelopt_fp4 would conflict.
+      # video off: its encoder profiling does not fit next to the KV pool.
+      # KV dtype auto (= bf16). nvfp4_swa_fp8 is not listed for SM120.
+      # Sampling (temp 1.0 / top_p 0.95 / top_k 64) comes from
+      #   generation_config.json. reasoning_effort defaults to xhigh.
+      # --attention-config: auto picks FLASH_ATTN everywhere, but on SM120 FA2
+      #   can't split KV on speculative verify steps, so decode collapses with
+      #   context (upstream #75863, open 2026-12-26; re-test without this flag
+      #   once it lands). FlashInfer on the 13 global layers fixes that; FA on the
+      #   sliding layers is faster on short prompts.
+      #
+      # ---- TUNING (b31, 2026-12-26; greedy decode tok/s, low effort, 15 drafts) ----
+      #   backend (global/sliding)  short  13k ctx  52k ctx  KV pool
+      #   FA / FA (auto)            338    150      78       643k tokens
+      #   FI / FA  <- used          337    172      163      589k
+      #   FA / FI                   317    166      83       561k
+      #   FI / FI                   311    183      177      587k
+      #   FI / FI, 7 drafts         278    189      171      596k
+      # Prefill ~11k tok/s at 13k ctx, ~8.6k at 52k. --max-num-batched-tokens 8192
+      # (FI/FI) gained ~5% prefill and cost 27% of the pool: left at default 2048.
+      # The first boot compiles FlashInfer JIT modules (~6 min); after that ~65 s.
+      # Pool at CONTEXT_SIZE 524288: 634,527 tokens (1.21x); pools above are at 262144.
+      #
+      # ---- VALIDATED 2026-12-26 (b31) ----
+      # Reasoning split, tool call + replay, image, 518k-token needle (correct,
+      # 214 s), and 4 parallel requests (41k/62k/94k needles + a 1792px image).
+      # Lowest free VRAM 975 MiB, 0 restarts. That is the margin at util 0.95:
+      # don't raise it without repeating the parallel + image stress.
+      MODEL_ID="meta-models/Muse-Glimmer-1.5-30B-NVFP4"
+      QUANTIZATION="modelopt_mixed"
+      CONTEXT_SIZE=524288
+      INPUT_MODES="text,image"
+      DOCKER_NAME="vllm_muse_glimmer_15"
+      DOCKER_IMAGE="vllm-custom:latest"
+      CPU_OFFLOAD=0
+      GPU_MEM_UTIL=0.95
+      EXTRA=(--enable-prefix-caching --max-num-seqs 4 --limit-mm-per-prompt '{"video":0}' --attention-config '{"backend_per_kind":{"full_attention":"FLASHINFER","sliding_window":"FLASH_ATTN"}}' --enable-auto-tool-choice --tool-call-parser muse_glimmer --reasoning-parser muse_glimmer --speculative-config '{"method":"dflash","model":"meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant","num_speculative_tokens":15}')
       ;;
     logs|l)
       RUNNING_NAMES=$(docker ps --filter "name=vllm_" --format "{{.Names}}")
