@@ -173,7 +173,7 @@
 
     <section>
       <h2>Prefill speed</h2>
-      <p class="sub">Median client-side prefill tok/s. Runs where the server saw far fewer prompt tokens than were sent are marked invalid instead of plotted.</p>
+      <p class="sub">Client-side prefill tok/s by prompt size (tokens). Output length doesn't affect prefill, so each bar averages the medians of the runs at that prompt size. Runs where the server saw far fewer prompt tokens than were sent are marked invalid instead of plotted.</p>
       <div class="legend" data-legend></div>
       <div id="prefill"></div>
       <p class="take" id="prefill-take"></p>
@@ -316,8 +316,20 @@
   }
   function median(xs) { xs = xs.filter(isNum).sort(function (a, b) { return a - b; }); if (!xs.length) return null; var k = xs.length >> 1; return xs.length % 2 ? xs[k] : (xs[k - 1] + xs[k]) / 2; }
   function bestValidPrefill(tp) {
-    var s = tp.scen["p8k-o64"] || tp.scen["p8k-o512"];
-    return s && s.promptValid ? s.prefillTps : null;
+    var c = prefillCell(tp, "p8k");
+    return c && isNum(c.v) ? c.v : null;
+  }
+  // Prefill doesn't depend on output length: merge a prompt size's scenarios (p8k-o64, p8k-o512) into one cell.
+  function prefillCell(tp, size) {
+    var ks = Object.keys(tp.scen).filter(function (k) { return k.split("-o")[0] === size && !tp.scen[k].quick; })
+      .sort(function (a, b) { return a.split("-o")[1] - b.split("-o")[1]; });
+    if (!ks.length) return null;
+    var bad = ks.filter(function (k) { return !tp.scen[k].promptValid; })[0];
+    if (bad) return { na: "invalid: server saw " + fmt(tp.scen[bad].promptTokens, 0) + " prompt tok" };
+    return { v: median(ks.map(function (k) { return tp.scen[k].prefillTps; })), tip: ks.map(function (k) {
+      var c = tp.scen[k];
+      return esc(k.split("-o")[1]) + " output tok: " + fmt(c.prefillTps) + " tok/s · TTFT " + fmt(c.ttft * 1000, 0) + " ms · median of " + c.n + " reps";
+    }).join("<br>") };
   }
 
   function renderTiles() {
@@ -652,16 +664,15 @@
 
   function renderThroughput() {
     var T = D.throughput;
-    function rows(key, guard) {
+    function rows(key) {
       return T.scenarios.filter(function (sc) {
-        return PAIR.some(function (m) { var c = T.byBench[m] && T.byBench[m].scen[sc]; return c && !(guard && c.quick); });
+        return PAIR.some(function (m) { var c = T.byBench[m] && T.byBench[m].scen[sc]; return c; });
       }).map(function (sc) {
         var cells = {};
         PAIR.forEach(function (m) {
           var c = T.byBench[m] && T.byBench[m].scen[sc];
           if (!c) { cells[m] = null; return; }
-          if (c.quick) { cells[m] = guard ? null : { v: c[key], tip: "TTFT " + fmt(c.ttft * 1000, 0) + " ms" + (isNum(c.acceptLen) ? "<br>MTP accept length (whole run): " + fmt(c.acceptLen, 2) : "") }; return; }
-          if (guard && !c.promptValid) { cells[m] = { na: "invalid: server saw " + fmt(c.promptTokens, 0) + " prompt tok" }; return; }
+          if (c.quick) { cells[m] = { v: c[key], tip: "TTFT " + fmt(c.ttft * 1000, 0) + " ms" + (isNum(c.acceptLen) ? "<br>MTP accept length (whole run): " + fmt(c.acceptLen, 2) : "") }; return; }
           cells[m] = { v: c[key], tip: "TTFT " + fmt(c.ttft * 1000, 0) + " ms · ITL p50 " + fmt(c.itlP50Ms) + " / p99 " + fmt(c.itlP99Ms) + " ms<br>prompt tokens seen: " + fmt(c.promptTokens, 0) +
             (isNum(c.acceptLen) ? "<br>MTP accept length: " + fmt(c.acceptLen, 2) : "") + "<br>median of " + c.n + " reps" + (c.srvClean < 1 ? " · server-side metrics unavailable" : "") };
         });
@@ -669,7 +680,13 @@
       });
     }
     groupedBars($("decode"), rows("decodeTps"), {});
-    groupedBars($("prefill"), rows("prefillTps", true), {});
+    var sizes = [];
+    T.scenarios.forEach(function (sc) { var z = sc.split("-o")[0]; if (/^p\d+k?-o\d+$/.test(sc) && sizes.indexOf(z) < 0) sizes.push(z); });
+    groupedBars($("prefill"), sizes.map(function (z) {
+      var cells = {};
+      PAIR.forEach(function (m) { cells[m] = tpOf(m) ? prefillCell(tpOf(m), z) : null; });
+      return { label: z === "p128" ? "0.1k" : z.slice(1), cells: cells };
+    }).filter(function (r) { return PAIR.some(function (m) { return r.cells[m]; }); }), {});
 
     var cur = CMP, H = {};
     PAIR.forEach(function (m) { H[m] = headline(m); });
