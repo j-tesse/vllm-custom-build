@@ -87,6 +87,8 @@ export async function selfJudge(o: {
   host: string;
   model: string;
   greedy: boolean;
+  /** Merged into the request body; the judge uses the same effort as the answer. */
+  extra?: Record<string, unknown>;
   task: string;
   input: string;
   reference: string;
@@ -97,7 +99,7 @@ export async function selfJudge(o: {
   let raw = "";
   for (let attempt = 0; attempt < 2; attempt++) {
     const r = await chat({
-      host: o.host, model: o.model, greedy: o.greedy, maxTokens: 8192,
+      host: o.host, model: o.model, greedy: o.greedy, maxTokens: 8192, extra: o.extra,
       messages: [{ role: "user", content: prompt }],
     });
     raw = r.content;

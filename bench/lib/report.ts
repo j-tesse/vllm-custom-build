@@ -3,9 +3,9 @@
  * per-scenario results (not only `summary`), so older runs re-render when the
  * report gains columns.
  */
-import { indent, type ConversationDetails } from "../suites/conversation.ts";
+import { indent, responseTokens, type ConversationDetails } from "../suites/conversation.ts";
 import { scenarioName } from "../suites/throughput.ts";
-import { formatLocalTs, loadRecords, RESULTS_FILE, type RunRecord, type ScenarioResult } from "./record.ts";
+import { effortOf, formatLocalTs, loadRecords, RESULTS_FILE, type RunRecord, type ScenarioResult } from "./record.ts";
 import { mean, medianOf } from "./stats.ts";
 
 const f = (x: number | null | undefined, d = 1) => (x == null || !Number.isFinite(x) ? "-" : x.toFixed(d));
@@ -24,6 +24,9 @@ const runCols = (r: RunRecord) => [
   r.tag ?? r.serverVersion ?? "-",
   r.model.length > 30 ? r.model.slice(0, 29) + "…" : r.model,
 ];
+
+/** "default" = none sent. */
+const effortCol = (r: RunRecord, suite: string) => effortOf(r, suite) || "default";
 
 const of = (r: RunRecord, suite: string) => r.results.filter((x) => x.suite === suite && !x.error);
 
@@ -52,7 +55,7 @@ function smartnessReport(runs: RunRecord[]): void {
   const cases = [...new Set(runs.flatMap((r) => of(r, "smartness").map((x) => x.scenario)))].sort();
   console.log("rubric score (0-1) [self-judge] per case; reasoning tokens and wall time are medians\n");
   table(
-    ["when (local)", "tag", "model", ...cases, "reason tok", "wall s"],
+    ["when (local)", "tag", "model", "effort", ...cases, "reason tok", "wall s"],
     runs.map((r) => {
       const res = of(r, "smartness");
       const cell = (c: string) => {
@@ -61,9 +64,10 @@ function smartnessReport(runs: RunRecord[]): void {
         const j = mean(rs.map((x) => x.metrics.judgeScore).filter((x): x is number => x != null));
         return f(mean(rs.map((x) => x.metrics.score as number)), 2) + (j != null ? ` [${j.toFixed(2)}]` : "");
       };
-      return [...runCols(r), ...cases.map(cell), f(medianOf(res, (x) => x.metrics.reasoningTokens), 0),
+      return [...runCols(r), effortCol(r, "smartness"), ...cases.map(cell), f(medianOf(res, (x) => x.metrics.reasoningTokens), 0),
         f(medianOf(res, (x) => x.metrics.wallSec))];
     }),
+    4,
   );
 }
 
@@ -71,7 +75,7 @@ function reviewReport(runs: RunRecord[]): void {
   const cases = [...new Set(runs.flatMap((r) => of(r, "review").map((x) => x.scenario)))].sort();
   console.log("per case: mean F1 (bugs found/planted, false positives); no answer = unparseable or truncated, scores 0\n");
   table(
-    ["when (local)", "tag", "model", ...cases, "recall", "prec", "reason tok", "wall s"],
+    ["when (local)", "tag", "model", "effort", ...cases, "recall", "prec", "reason tok", "wall s"],
     runs.map((r) => {
       const res = of(r, "review");
       const cell = (c: string) => {
@@ -82,10 +86,11 @@ function reviewReport(runs: RunRecord[]): void {
         return `${f(mean(rs.map((x) => x.metrics.score as number)), 2)} (${f(found, 0)}/${rs[0].metrics.bugs}, ` +
           `${f(mean(rs.map((x) => x.metrics.falsePositives).filter((x): x is number => x != null)), 0)}fp)`;
       };
-      return [...runCols(r), ...cases.map(cell), f(mean(res.map((x) => x.metrics.recall as number)), 2),
+      return [...runCols(r), effortCol(r, "review"), ...cases.map(cell), f(mean(res.map((x) => x.metrics.recall as number)), 2),
         f(mean(res.map((x) => x.metrics.precision).filter((x): x is number => x != null)), 2),
         f(medianOf(res, (x) => x.metrics.reasoningTokens), 0), f(medianOf(res, (x) => x.metrics.wallSec))];
     }),
+    4,
   );
 }
 
@@ -97,7 +102,7 @@ function agentReport(runs: RunRecord[]): void {
   const mark = (rs: ScenarioResult[]) =>
     !rs.length ? "·" : rs.every((x) => x.ok) ? (rs.every((x) => x.metrics.processOk === 1) ? "✓" : "~") : "✗";
   table(
-    ["when (local)", "tag", "model", "tasks", "pass", "hidden", "s/task", "out tok", "think%"],
+    ["when (local)", "tag", "model", "effort", "tasks", "pass", "hidden", "s/task", "out tok", "think%"],
     runs.map((r) => {
       const res = r.results.filter((x) => x.suite === "agent");
       const pass = res.filter((x) => x.ok);
@@ -105,6 +110,7 @@ function agentReport(runs: RunRecord[]): void {
       const hsum = (key: string) => hid.reduce((a, x) => a + (x.metrics[key] as number), 0);
       return [
         ...runCols(r),
+        effortCol(r, "agent"),
         tasks.map((t) => mark(res.filter((x) => x.scenario === t))).join(""),
         `${pass.length}/${res.length}`,
         hid.length ? `${hsum("hiddenPassed")}/${hsum("hiddenTotal")}` : "-",
@@ -113,7 +119,7 @@ function agentReport(runs: RunRecord[]): void {
         f((medianOf(res, (x) => x.metrics.thinkingShare) ?? NaN) * 100, 0),
       ];
     }),
-    4,
+    5,
   );
 }
 
@@ -122,16 +128,18 @@ function conversationReport(runs: RunRecord[]): void {
   console.log("unscored; words per reply (✂ = truncated or empty). Read the replies with: --report --suite conversation\n");
   console.log(`conversations: ${ids.map((t, i) => `${i + 1}=${t}`).join("  ")}\n`);
   table(
-    ["when (local)", "tag", "model", ...ids.map((_, i) => String(i + 1)), "reason tok", "wall s"],
+    ["when (local)", "tag", "model", "effort", ...ids.map((_, i) => String(i + 1)), "reason tok", "resp tok", "wall s"],
     runs.map((r) => {
       const res = of(r, "conversation");
       const cell = (id: string) => {
         const rs = res.filter((x) => x.scenario === id);
         return rs.length ? f(medianOf(rs, (x) => x.metrics.words), 0) + (rs.some((x) => !x.ok) ? "✂" : "") : "-";
       };
-      return [...runCols(r), ...ids.map(cell), f(medianOf(res, (x) => x.metrics.reasoningTokens), 0),
+      return [...runCols(r), effortCol(r, "conversation"), ...ids.map(cell), f(medianOf(res, (x) => x.metrics.reasoningTokens), 0),
+        f(medianOf(res, (x) => responseTokens(x.metrics)), 0),
         f(medianOf(res, (x) => x.metrics.wallSec))];
     }),
+    4,
   );
 }
 
@@ -157,7 +165,8 @@ function conversationReplies(runs: RunRecord[]): void {
     for (const { run, reps } of entries)
       for (const x of reps) {
         const d = x.details as ConversationDetails;
-        console.log(`\n--- ${run.model}  ${run.tag ?? ""}  ${formatLocalTs(run.ts)}  ${x.metrics.words} words` +
+        console.log(`\n--- ${run.model}  ${run.tag ?? ""}  ${formatLocalTs(run.ts)}  effort ${effortCol(run, "conversation")}  ${x.metrics.words} words` +
+          `  ${f(x.metrics.reasoningTokens, 0)} reasoning + ${f(responseTokens(x.metrics), 0)} response tok` +
           (reps.length > 1 ? `  rep ${x.rep}` : "") + (x.ok ? "" : "  (TRUNCATED or empty)") +
           (JSON.stringify(d.messages) === asked ? "" : "  (answered an older version of this conversation)") +
           `\n${indent(d.answer || "(empty reply)")}`);

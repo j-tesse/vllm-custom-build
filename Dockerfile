@@ -67,7 +67,7 @@ COPY --from=builder /workspace/vllm-build/dist/*.whl /tmp/
 RUN pip install --no-cache-dir --no-deps /tmp/*.whl && rm /tmp/*.whl
 
 # transformers: NO pin needed on 26.11 — it ships 5.20.2, inside source's
-# >=5.16.1,<5.25 and new enough for Gemma 4 MTP's `gemma4_assistant` (>=5.12).
+# >=5.18.0,<5.28 and new enough for Gemma 4 MTP's `gemma4_assistant` (>=5.12).
 # On 26.06 (5.6.0) this pin was load-bearing; keep the guard so a future base
 # that regresses fails here instead of at Gemma 4 config load.
 RUN python3 -c "from transformers.models.auto.configuration_auto import CONFIG_MAPPING; assert 'gemma4_assistant' in CONFIG_MAPPING"
@@ -81,11 +81,18 @@ RUN python3 -c "from transformers.models.auto.configuration_auto import CONFIG_M
 # each line of both files inside the built image; ignore torch/torchvision/
 # torchaudio/torchcodec/PyNvVideoCodec (NVIDIA torch stays) and numba skew.
 # Everything else in those files (cutlass-dsl 4.8.0, quack 0.6.5, tokenspeed
-# 2.0.3, tvm-ffi 0.1.11, the common.txt floors) is satisfied by 26.11 as-is.
+# 2.0.3, tvm-ffi 0.1.11, the other common.txt floors) is satisfied by 26.11 as-is.
+#
+# meteorjson: NEW hard dep (vLLM #73410 replaced orjson). Absent from the base, so
+# b30 built clean but every config died at `import meteorjson` in the CLI. The
+# audit must therefore also flag MISSING packages, not just version skew.
 RUN pip install --no-cache-dir \
-    'humming-kernels[cu13]==0.1.20' \
-    tilelang==0.1.12 \
-    compressed-tensors==0.20.1 && \
+    'humming-kernels[cu13]==0.1.21.post1' \
+    tilelang==0.1.16 \
+    compressed-tensors==0.20.1 \
+    meteorjson==3.13.0 \
+    huggingface_hub==2.8.0 \
+    nvidia-cudnn-frontend==1.35.1 && \
     python3 -c "import humming.dtypes as d; d.float4e0m3" && \
     python3 -c "import torch; assert 'nv' in torch.__version__, f'NVIDIA torch got clobbered: {torch.__version__}'"
 
@@ -103,7 +110,8 @@ RUN python3 -c "from quack.compile_utils import make_fake_tensor; import quack.l
 
 # flashinfer: 26.11 ships an NVIDIA 0.7.2.post1 build. Keep this pin equal to
 # `vllm/requirements/cuda.txt` — it moves with source (0.6.14 → 0.6.18
-# 2026-08-30; → 0.7.0.post1 at b26; → 0.7.4 on 26.11). cubin left PyPI at
+# 2026-08-30; → 0.7.0.post1 at b26; → 0.7.4 on 26.11; → 0.7.7 at b31,
+# together with cudnn-frontend >=1.33 above). cubin left PyPI at
 # 0.6.14 → needs flashinfer's own index (--extra-index-url).
 #
 # TWO guards, both for real skew we have shipped:
@@ -123,7 +131,7 @@ RUN python3 -c "from quack.compile_utils import make_fake_tensor; import quack.l
 # step silently swaps in that dev build, whose _mlir libs are out of sync with
 # their Python shim ("...ir has no attribute 'OpOperands'", 2026-09-04).
 RUN pip install --no-cache-dir --extra-index-url https://flashinfer.ai/whl/ \
-        flashinfer-python==0.7.4 flashinfer-cubin==0.7.4 \
+        flashinfer-python==0.7.7 flashinfer-cubin==0.7.7 \
         'nvidia-cutlass-dsl[cu13]==4.8.0' && \
     python3 -c "import importlib.metadata as m; v = m.version('nvidia-cutlass-dsl'); assert v == '4.8.0', f'cute-DSL pin was clobbered by a flashinfer dep: {v}'" && \
     python3 -c "from quack.compile_utils import make_fake_tensor; import quack.layout_utils" && \
@@ -180,6 +188,10 @@ COPY --from=builder /workspace/vllm-build/benchmarks /workspace/benchmarks
 ENV TORCH_DIST_USE_NCCL2=0
 RUN grep -q 'environ.get("TORCH_DIST_USE_NCCL2") == "0"' \
         /usr/local/lib/python3.12/dist-packages/torch/distributed/distributed_c10d.py
+
+# Import the CLI the entrypoint runs. `vllm serve` pulls in most of vLLM's
+# common.txt deps, so a missing one fails here instead of crash-looping (b30).
+RUN python3 -c "import vllm.entrypoints.cli.main, vllm.entrypoints.cli.launch"
 
 ENV VLLM_USAGE_SOURCE=production-docker-image
 ENTRYPOINT ["vllm", "serve"]
